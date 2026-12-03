@@ -1,6 +1,5 @@
 
 import hashlib
-import hmac
 from dataclasses import dataclass
 
 import networkx as nx
@@ -30,7 +29,7 @@ def generate_simulation_secrets(
     seed: int = 42,
 ) -> dict[int, bytes]:
     """
-    Generate reproducible per-node secrets for simulation experiments.
+    Generate reproducible per-node secrets.
 
     These are simulation-only keys, NOT production cryptographic keys.
     """
@@ -39,7 +38,6 @@ def generate_simulation_secrets(
 
     for node in graph.nodes:
         key_material = f"DConn-simulation:{seed}:{node}".encode()
-
         secrets[node] = hashlib.sha256(key_material).digest()
 
     return secrets
@@ -59,11 +57,12 @@ def simulate_privacy_scenario(
     """
     Run one DConn privacy experiment.
 
-    The internal flooding engine uses real simulation node IDs.
-    Those IDs are replaced before transmission records reach
-    the passive observer.
+    The observer receives only:
+    - Transmitting application identities and timestamps.
+    - Presence announcements and disclosed neighbour lists.
 
-    The observer never receives the actual graph or node mapping.
+    Internal node IDs, graph topology and evaluator mappings
+    remain hidden from the observer.
     """
 
     if not isinstance(epoch, int) or isinstance(epoch, bool):
@@ -87,8 +86,8 @@ def simulate_privacy_scenario(
         transmission_delay=transmission_delay,
     )
 
-    # Create externally visible application identities.
-    visible_identity_to_node = {}
+    # Generate the application identity visible for each node.
+    node_to_visible_identity = {}
 
     for node in graph.nodes:
         if dynamic_identity_enabled:
@@ -99,66 +98,82 @@ def simulate_privacy_scenario(
         else:
             visible_id = f"stable-node-{node}"
 
-        if visible_id in visible_identity_to_node:
-            raise ValueError("Visible identity collision detected")
+        node_to_visible_identity[node] = visible_id
 
-        visible_identity_to_node[visible_id] = node
+    if len(set(node_to_visible_identity.values())) != graph.number_of_nodes():
+        raise ValueError("Visible identity collision detected")
 
-    # Convert internal transmissions into observer-visible events.
+    # Build observer-visible transmission records.
+    # Receiver identities are deliberately excluded.
     observer_events = []
 
     for event in flood_result.transmissions:
-        sender_id = next(
-            identity
-            for identity, node in visible_identity_to_node.items()
-            if node == event["sender"]
-        )
-
-        receiver_id = next(
-            identity
-            for identity, node in visible_identity_to_node.items()
-            if node == event["receiver"]
-        )
+        sender_id = node_to_visible_identity[event["sender"]]
 
         observer_events.append({
-            "message_id": event["message_id"],
             "sender": sender_id,
-            "receiver": receiver_id,
+            "message_id": event["message_id"],
             "ttl": event["ttl"],
             "time": event["time"],
         })
 
-    # Generate presence announcements separately.
+    # Generate presence announcements.
     announcements = []
 
+    # Evaluator-only identity mapping.
+    identity_to_node = {
+        identity: node
+        for node, identity in node_to_visible_identity.items()
+    }
+
     for node in sorted(graph.nodes):
+
+        visible_id = node_to_visible_identity[node]
+
         if restricted_disclosure_enabled:
-            announcement = create_announcement(
+
+            raw_announcement = create_announcement(
                 node_secrets[node],
                 epoch,
             )
-        else:
-            # Baseline: expose stable node and neighbour information.
+
+            announcement_id = raw_announcement["announcement_id"]
+
             announcement = {
-                "node_id": node,
-                "neighbours": sorted(graph.neighbors(node)),
+                "identity": announcement_id,
+                "announcement_id": announcement_id,
+                "epoch": raw_announcement["epoch"],
+                "protocol_version": raw_announcement["protocol_version"],
+            }
+
+            # The evaluator can map this token after observation.
+            identity_to_node[announcement_id] = node
+
+        else:
+
+            neighbour_identities = [
+                node_to_visible_identity[neighbour]
+                for neighbour in sorted(graph.neighbors(node))
+            ]
+
+            announcement = {
+                "identity": visible_id,
+                "neighbours": neighbour_identities,
                 "epoch": epoch,
             }
 
         announcements.append(announcement)
 
-    # The observer receives only externally visible transmission records.
-    observer_result = observe_transmissions(observer_events)
+    # The observer receives only public observations.
+    observer_result = observe_transmissions(
+        observer_events,
+        announcements,
+    )
 
     # Ground truth is retained separately for evaluation.
     ground_truth_edges = {
         tuple(sorted(edge))
         for edge in graph.edges()
-    }
-
-    identity_to_node = {
-        identity: node
-        for identity, node in visible_identity_to_node.items()
     }
 
     return PrivacySimulationResult(

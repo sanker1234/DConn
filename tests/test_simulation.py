@@ -23,7 +23,7 @@ def test_simulation_generates_transmissions():
     assert len(result.observer_events) > 0
 
 
-def test_observer_does_not_receive_internal_node_ids():
+def test_observer_events_expose_only_sender_identity():
     graph = create_test_graph()
     secrets = generate_simulation_secrets(graph)
 
@@ -34,8 +34,8 @@ def test_observer_does_not_receive_internal_node_ids():
 
     for event in result.observer_events:
         assert isinstance(event["sender"], str)
-        assert isinstance(event["receiver"], str)
-        assert not event["sender"].startswith("stable-node-")
+        assert "receiver" not in event
+        assert event["sender"] not in graph.nodes
 
 
 def test_dynamic_identity_changes_between_epochs():
@@ -97,8 +97,57 @@ def test_ground_truth_is_separate_from_observer_events():
     }
 
     for event in result.observer_events:
+        assert "sender" in event
+        assert "receiver" not in event
         assert event["sender"] not in graph.nodes
-        assert event["receiver"] not in graph.nodes
+
+    for announcement in result.announcements:
+        assert "node_id" not in announcement
+
+
+def test_baseline_observer_can_infer_neighbour_edges():
+    graph = create_test_graph()
+    secrets = generate_simulation_secrets(graph)
+
+    result = simulate_privacy_scenario(
+        graph, 0, "message-1", 3, 1, secrets,
+        restricted_disclosure_enabled=False,
+    )
+
+    assert result.observer_result.inferred_edges == {
+        ("stable-node-0", "stable-node-1"),
+        ("stable-node-1", "stable-node-2"),
+        ("stable-node-2", "stable-node-3"),
+    }
+
+
+def test_restricted_observer_cannot_infer_neighbour_edges():
+    graph = create_test_graph()
+    secrets = generate_simulation_secrets(graph)
+
+    result = simulate_privacy_scenario(
+        graph, 0, "message-1", 3, 1, secrets,
+        restricted_disclosure_enabled=True,
+    )
+
+    assert result.observer_result.inferred_edges == set()
+
+
+def test_ground_truth_mapping_is_evaluator_only():
+    graph = create_test_graph()
+    secrets = generate_simulation_secrets(graph)
+
+    result = simulate_privacy_scenario(
+        graph, 0, "message-1", 3, 1, secrets,
+        dynamic_identity_enabled=True,
+        restricted_disclosure_enabled=True,
+    )
+
+    assert len(result.identity_to_node) == 8
+    assert all(
+        isinstance(node, int)
+        for node in result.identity_to_node.values()
+    )
 
 
 def test_missing_node_secret_is_rejected():
