@@ -1,4 +1,5 @@
 
+import math
 from dataclasses import dataclass
 
 from dconn.simulation import (
@@ -11,6 +12,7 @@ from dconn.topology import generate_mesh_topology
 from dconn.correlation import (
     correlate_direct_identities,
     correlate_epochs,
+    correlate_epochs_approximate,
     evaluate_correlations,
     CorrelationMetrics,
 )
@@ -192,13 +194,15 @@ def run_multi_epoch_suite(
     if (
         not isinstance(transmission_delay, (int, float))
         or isinstance(transmission_delay, bool)
+        or not math.isfinite(transmission_delay)
         or transmission_delay < 0
     ):
-        raise ValueError("Transmission delay cannot be negative")
+        raise ValueError("Invalid transmission delay")
 
     if (
         not isinstance(timing_jitter, (int, float))
         or isinstance(timing_jitter, bool)
+        or not math.isfinite(timing_jitter)
         or timing_jitter < 0
         or timing_jitter > transmission_delay
     ):
@@ -262,14 +266,14 @@ def run_multi_epoch_suite(
 
 @dataclass
 class CorrelationEpochResult:
-    """Stores both identity-correlation attack results."""
+    """Stores results from three identity-correlation attacks."""
 
     scenario: str
     node_count: int
     previous_epoch: int
     current_epoch: int
 
-    # Traffic-pattern attack.
+    # Exact traffic-pattern attack.
     predicted_links: set[tuple[str, str]]
     metrics: CorrelationMetrics
 
@@ -277,21 +281,36 @@ class CorrelationEpochResult:
     direct_predicted_links: set[tuple[str, str]]
     direct_metrics: CorrelationMetrics
 
+    # Approximate traffic-pattern attack.
+    approximate_predicted_links: set[tuple[str, str]]
+    approximate_metrics: CorrelationMetrics
+
 
 def evaluate_multi_epoch_correlations(
     run: MultiEpochRun,
+    approximate_timing_tolerance: float = 0.45,
 ) -> list[CorrelationEpochResult]:
     """
-    Evaluate two passive attacks between consecutive epochs.
+    Evaluate three passive identity-correlation attacks between
+    consecutive epochs.
 
-    Attack 1: direct matching of visible sender identities.
-    Attack 2: exact traffic-pattern fingerprint matching.
+    Attack 1: Direct matching of visible sender identities.
+    Attack 2: Exact traffic-pattern fingerprint matching.
+    Attack 3: Approximate traffic-pattern matching with timing tolerance.
 
     Evaluator-only mappings are used after predictions for scoring.
     """
 
     if len(run.epoch_results) < 2:
         raise ValueError("At least two epochs are required")
+
+    if (
+        not isinstance(approximate_timing_tolerance, (int, float))
+        or isinstance(approximate_timing_tolerance, bool)
+        or not math.isfinite(approximate_timing_tolerance)
+        or approximate_timing_tolerance < 0
+    ):
+        raise ValueError("Invalid approximate timing tolerance")
 
     correlation_results = []
 
@@ -302,6 +321,7 @@ def evaluate_multi_epoch_correlations(
         previous_events = previous_result.observer_events
         current_events = current_result.observer_events
 
+        # Attack 1: Direct visible-identity matching.
         direct_predicted_links = correlate_direct_identities(
             previous_events,
             current_events,
@@ -315,6 +335,7 @@ def evaluate_multi_epoch_correlations(
             current_identity_to_node=current_result.identity_to_node,
         )
 
+        # Attack 2: Exact traffic-pattern matching.
         predicted_links = correlate_epochs(
             previous_events,
             current_events,
@@ -322,6 +343,21 @@ def evaluate_multi_epoch_correlations(
 
         metrics = evaluate_correlations(
             predicted_links=predicted_links,
+            previous_events=previous_events,
+            current_events=current_events,
+            previous_identity_to_node=previous_result.identity_to_node,
+            current_identity_to_node=current_result.identity_to_node,
+        )
+
+        # Attack 3: Approximate traffic-pattern matching.
+        approximate_predicted_links = correlate_epochs_approximate(
+            previous_events,
+            current_events,
+            timing_tolerance=approximate_timing_tolerance,
+        )
+
+        approximate_metrics = evaluate_correlations(
+            predicted_links=approximate_predicted_links,
             previous_events=previous_events,
             current_events=current_events,
             previous_identity_to_node=previous_result.identity_to_node,
@@ -338,6 +374,8 @@ def evaluate_multi_epoch_correlations(
                 metrics=metrics,
                 direct_predicted_links=direct_predicted_links,
                 direct_metrics=direct_metrics,
+                approximate_predicted_links=approximate_predicted_links,
+                approximate_metrics=approximate_metrics,
             )
         )
 
