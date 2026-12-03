@@ -53,6 +53,8 @@ def simulate_privacy_scenario(
     dynamic_identity_enabled: bool = False,
     restricted_disclosure_enabled: bool = False,
     transmission_delay: float = 1.0,
+    timing_jitter: float = 0.0,
+    timing_seed: int = 42,
 ) -> PrivacySimulationResult:
     """
     Run one DConn privacy experiment.
@@ -63,6 +65,8 @@ def simulate_privacy_scenario(
 
     Internal node IDs, graph topology and evaluator mappings
     remain hidden from the observer.
+
+    Timing variation is optional and reproducible through timing_seed.
     """
 
     if not isinstance(epoch, int) or isinstance(epoch, bool):
@@ -84,6 +88,8 @@ def simulate_privacy_scenario(
         message_id=message_id,
         ttl=ttl,
         transmission_delay=transmission_delay,
+        timing_jitter=timing_jitter,
+        timing_seed=timing_seed,
     )
 
     # Generate the application identity visible for each node.
@@ -127,11 +133,9 @@ def simulate_privacy_scenario(
     }
 
     for node in sorted(graph.nodes):
-
         visible_id = node_to_visible_identity[node]
 
         if restricted_disclosure_enabled:
-
             raw_announcement = create_announcement(
                 node_secrets[node],
                 epoch,
@@ -150,7 +154,6 @@ def simulate_privacy_scenario(
             identity_to_node[announcement_id] = node
 
         else:
-
             neighbour_identities = [
                 node_to_visible_identity[neighbour]
                 for neighbour in sorted(graph.neighbors(node))

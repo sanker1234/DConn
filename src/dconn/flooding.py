@@ -1,4 +1,7 @@
+
 from dataclasses import dataclass, field
+import random
+import math
 
 import networkx as nx
 import simpy
@@ -20,12 +23,21 @@ def simulate_flood(
     message_id: str,
     ttl: int,
     transmission_delay: float = 1.0,
+    timing_jitter: float = 0.0,
+    timing_seed: int = 42,
 ) -> FloodResult:
     """
     Simulate basic message flooding in an undirected mesh.
 
     TTL represents the maximum number of forwarding hops.
     Each node processes a particular message only once.
+
+    timing_jitter:
+        Maximum absolute variation added to or subtracted from
+        the base transmission delay.
+
+    timing_seed:
+        Seed used to make timing variation reproducible.
     """
 
     if source not in graph:
@@ -37,10 +49,32 @@ def simulate_flood(
     if not message_id:
         raise ValueError("message_id cannot be empty")
 
-    if transmission_delay < 0:
-        raise ValueError("transmission_delay cannot be negative")
+    if (
+        not isinstance(transmission_delay, (int, float))
+        or isinstance(transmission_delay, bool)
+        or not math.isfinite(transmission_delay)
+        or transmission_delay < 0
+    ):
+        raise ValueError("transmission_delay must be a non-negative finite number")
+
+    if (
+        not isinstance(timing_jitter, (int, float))
+        or isinstance(timing_jitter, bool)
+        or not math.isfinite(timing_jitter)
+        or timing_jitter < 0
+    ):
+        raise ValueError("timing_jitter must be a non-negative finite number")
+
+    if timing_jitter > transmission_delay:
+        raise ValueError(
+            "timing_jitter cannot exceed transmission_delay"
+        )
+
+    if not isinstance(timing_seed, int) or isinstance(timing_seed, bool):
+        raise ValueError("timing_seed must be an integer")
 
     env = simpy.Environment()
+    rng = random.Random(timing_seed)
 
     result = FloodResult(
         message_id=message_id,
@@ -62,7 +96,16 @@ def simulate_flood(
             "time": env.now,
         })
 
-        yield env.timeout(transmission_delay)
+        # Apply reproducible variation to the transmission delay.
+        actual_delay = transmission_delay
+
+        if timing_jitter > 0:
+            actual_delay += rng.uniform(
+                -timing_jitter,
+                timing_jitter,
+            )
+
+        yield env.timeout(actual_delay)
 
         # Drop duplicate messages.
         if receiver in seen:
@@ -90,7 +133,13 @@ def simulate_flood(
     # The source broadcasts to its direct neighbours.
     if ttl > 0:
         for neighbour in sorted(graph.neighbors(source)):
-            env.process(transmit(source, neighbour, ttl - 1))
+            env.process(
+                transmit(
+                    source,
+                    neighbour,
+                    ttl - 1,
+                )
+            )
 
     env.run()
 

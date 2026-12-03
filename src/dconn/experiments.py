@@ -5,7 +5,15 @@ from dconn.simulation import (
     generate_simulation_secrets,
     simulate_privacy_scenario,
 )
+
 from dconn.topology import generate_mesh_topology
+
+from dconn.correlation import (
+    correlate_direct_identities,
+    correlate_epochs,
+    evaluate_correlations,
+    CorrelationMetrics,
+)
 
 
 SCENARIOS = {
@@ -68,6 +76,9 @@ def run_experiment_suite(
     if not isinstance(epoch, int) or isinstance(epoch, bool):
         raise ValueError("Epoch must be an integer")
 
+    if not 0 <= epoch < 2**64:
+        raise ValueError("Epoch must be between 0 and 2**64 - 1")
+
     if not isinstance(ttl, int) or isinstance(ttl, bool) or ttl < 0:
         raise ValueError("TTL must be a non-negative integer")
 
@@ -77,7 +88,6 @@ def run_experiment_suite(
     experiment_runs = []
 
     for node_count in node_counts:
-
         graph = generate_mesh_topology(
             node_count=node_count,
             seed=seed,
@@ -89,7 +99,6 @@ def run_experiment_suite(
         )
 
         for scenario_name, settings in SCENARIOS.items():
-
             result = simulate_privacy_scenario(
                 graph=graph,
                 source=0,
@@ -140,6 +149,8 @@ def run_multi_epoch_suite(
     seed: int = 42,
     ttl: int = 10,
     transmission_delay: float = 1.0,
+    timing_jitter: float = 0.0,
+    timing_seed: int = 42,
 ) -> list[MultiEpochRun]:
 
     if not node_counts:
@@ -165,7 +176,9 @@ def run_multi_epoch_suite(
         or not 0 <= epoch < 2**64
         for epoch in epochs
     ):
-        raise ValueError("Every epoch must be an integer between 0 and 2**64 - 1")
+        raise ValueError(
+            "Every epoch must be an integer between 0 and 2**64 - 1"
+        )
 
     if len(set(epochs)) != len(epochs):
         raise ValueError("Epochs must not contain duplicates")
@@ -176,13 +189,27 @@ def run_multi_epoch_suite(
     if not isinstance(ttl, int) or isinstance(ttl, bool) or ttl < 0:
         raise ValueError("TTL must be a non-negative integer")
 
-    if transmission_delay < 0:
+    if (
+        not isinstance(transmission_delay, (int, float))
+        or isinstance(transmission_delay, bool)
+        or transmission_delay < 0
+    ):
         raise ValueError("Transmission delay cannot be negative")
+
+    if (
+        not isinstance(timing_jitter, (int, float))
+        or isinstance(timing_jitter, bool)
+        or timing_jitter < 0
+        or timing_jitter > transmission_delay
+    ):
+        raise ValueError("Invalid timing jitter")
+
+    if not isinstance(timing_seed, int) or isinstance(timing_seed, bool):
+        raise ValueError("Timing seed must be an integer")
 
     multi_epoch_runs = []
 
     for node_count in node_counts:
-
         graph = generate_mesh_topology(
             node_count=node_count,
             seed=seed,
@@ -194,10 +221,12 @@ def run_multi_epoch_suite(
         )
 
         for scenario_name, settings in SCENARIOS.items():
-
             epoch_results = []
 
             for epoch in epochs:
+                # All four scenarios use the same timing seed
+                # for the same epoch, preserving fair comparison.
+                epoch_timing_seed = timing_seed + epoch
 
                 result = simulate_privacy_scenario(
                     graph=graph,
@@ -213,6 +242,8 @@ def run_multi_epoch_suite(
                         "restricted_disclosure_enabled"
                     ],
                     transmission_delay=transmission_delay,
+                    timing_jitter=timing_jitter,
+                    timing_seed=epoch_timing_seed,
                 )
 
                 epoch_results.append((epoch, result))
@@ -227,3 +258,87 @@ def run_multi_epoch_suite(
             )
 
     return multi_epoch_runs
+
+
+@dataclass
+class CorrelationEpochResult:
+    """Stores both identity-correlation attack results."""
+
+    scenario: str
+    node_count: int
+    previous_epoch: int
+    current_epoch: int
+
+    # Traffic-pattern attack.
+    predicted_links: set[tuple[str, str]]
+    metrics: CorrelationMetrics
+
+    # Direct visible-identity attack.
+    direct_predicted_links: set[tuple[str, str]]
+    direct_metrics: CorrelationMetrics
+
+
+def evaluate_multi_epoch_correlations(
+    run: MultiEpochRun,
+) -> list[CorrelationEpochResult]:
+    """
+    Evaluate two passive attacks between consecutive epochs.
+
+    Attack 1: direct matching of visible sender identities.
+    Attack 2: exact traffic-pattern fingerprint matching.
+
+    Evaluator-only mappings are used after predictions for scoring.
+    """
+
+    if len(run.epoch_results) < 2:
+        raise ValueError("At least two epochs are required")
+
+    correlation_results = []
+
+    for index in range(len(run.epoch_results) - 1):
+        previous_epoch, previous_result = run.epoch_results[index]
+        current_epoch, current_result = run.epoch_results[index + 1]
+
+        previous_events = previous_result.observer_events
+        current_events = current_result.observer_events
+
+        direct_predicted_links = correlate_direct_identities(
+            previous_events,
+            current_events,
+        )
+
+        direct_metrics = evaluate_correlations(
+            predicted_links=direct_predicted_links,
+            previous_events=previous_events,
+            current_events=current_events,
+            previous_identity_to_node=previous_result.identity_to_node,
+            current_identity_to_node=current_result.identity_to_node,
+        )
+
+        predicted_links = correlate_epochs(
+            previous_events,
+            current_events,
+        )
+
+        metrics = evaluate_correlations(
+            predicted_links=predicted_links,
+            previous_events=previous_events,
+            current_events=current_events,
+            previous_identity_to_node=previous_result.identity_to_node,
+            current_identity_to_node=current_result.identity_to_node,
+        )
+
+        correlation_results.append(
+            CorrelationEpochResult(
+                scenario=run.scenario,
+                node_count=run.node_count,
+                previous_epoch=previous_epoch,
+                current_epoch=current_epoch,
+                predicted_links=predicted_links,
+                metrics=metrics,
+                direct_predicted_links=direct_predicted_links,
+                direct_metrics=direct_metrics,
+            )
+        )
+
+    return correlation_results
