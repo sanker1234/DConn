@@ -1,0 +1,13 @@
+scenario,node_count,attack,precision_mean,precision_std,recall_mean,recall_std,f1_mean,f1_std,jaccard_mean,jaccard_std,seed_count
+B0,10,announcement_only,1.0,0.0,1.0,0.0,1.0,0.0,1.0,0.0,5
+B0,50,announcement_only,1.0,0.0,1.0,0.0,1.0,0.0,1.0,0.0,5
+B0,100,announcement_only,1.0,0.0,1.0,0.0,1.0,0.0,1.0,0.0,5
+B1,10,announcement_only,1.0,0.0,1.0,0.0,1.0,0.0,1.0,0.0,5
+B1,50,announcement_only,1.0,0.0,1.0,0.0,1.0,0.0,1.0,0.0,5
+B1,100,announcement_only,1.0,0.0,1.0,0.0,1.0,0.0,1.0,0.0,5
+B2,10,announcement_only,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,5
+B2,50,announcement_only,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,5
+B2,100,announcement_only,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,5
+B3,10,announcement_only,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,5
+B3,50,announcement_only,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,5
+B3,100,announcement_only,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,5
