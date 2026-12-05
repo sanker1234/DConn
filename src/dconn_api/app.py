@@ -1,0 +1,443 @@
+"""FastAPI application factory and REST route definitions for DConn."""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Query, Response, status
+from fastapi.middleware.cors import CORSMiddleware
+import pandas as pd
+
+from dashboard.services.analytics import (
+    build_scenario_comparison_matrix,
+    compute_graph_confusion_summary,
+    compute_timing_jitter_deltas,
+    derive_research_findings,
+)
+from dashboard.services.data_loader import (
+    DATASET_SPECS,
+    compute_research_metadata,
+    discover_custom_runs,
+    load_all_datasets,
+)
+from dconn_api.sanitizer import (
+    project_evaluator_identity_investigation,
+    project_evaluator_snapshot,
+    project_evaluator_trace,
+    project_observer_identity_investigation,
+    project_observer_snapshot,
+    project_observer_trace,
+)
+from dconn_api.schemas import (
+    ComparisonCreateRequest,
+    ComparisonCreatedResponse,
+    CustomStudyCreateRequest,
+    CustomStudyJobResponse,
+    EvaluatorComparisonResponse,
+    EvaluatorIdentityInvestigationResponse,
+    EvaluatorSimulationResponse,
+    EvaluatorTraceResponse,
+    HealthResponse,
+    IdentityInvestigationCreateRequest,
+    IdentityInvestigationCreatedResponse,
+    ObserverComparisonResponse,
+    ObserverIdentityInvestigationResponse,
+    ObserverSimulationResponse,
+    ObserverTraceResponse,
+    Perspective,
+    SimulationCreateRequest,
+    SimulationCreatedResponse,
+    TimingSweepCreateRequest,
+    TimingSweepCreatedResponse,
+    TimingSweepResponse,
+)
+from dconn_api.store import ResearchWorkbenchStore
+
+
+def _parse_edge_param(selected_edge: str | None) -> tuple[int, int] | None:
+    if not selected_edge:
+        return None
+    parts = [p.strip() for p in selected_edge.split(",")]
+    if len(parts) != 2:
+        raise HTTPException(status_code=422, detail="selected_edge must be formatted as 'u,v'")
+    try:
+        return int(parts[0]), int(parts[1])
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="selected_edge endpoints must be integers") from exc
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(
+        title="DConn Research Workbench API",
+        version="0.1.0",
+        description="REST API wrapping the dconn mesh privacy simulator, datasets, and Observer/Evaluator scoping.",
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["*"],
+    )
+
+    store = ResearchWorkbenchStore()
+    app.state.store = store
+
+    # ------------------------------------------------------------------
+    # Read-Only Health, Metadata & Canonical Research Datasets (GET)
+    # ------------------------------------------------------------------
+
+    @app.get("/api/v1/health", response_model=HealthResponse)
+    def get_health() -> HealthResponse:
+        bundle = load_all_datasets()
+        meta = compute_research_metadata(bundle)
+        custom_runs = discover_custom_runs()
+        return HealthResponse(
+            status="ok",
+            engine_ready=True,
+            datasets_valid=bundle.valid_count,
+            datasets_total=bundle.total_count,
+            total_records=meta.total_records,
+            custom_run_count=len(custom_runs),
+        )
+
+    @app.get("/api/v1/metadata")
+    def get_metadata() -> dict[str, Any]:
+        bundle = load_all_datasets()
+        meta = compute_research_metadata(bundle)
+        out = asdict(meta)
+        out["figures"] = [p.name for p in bundle.figures]
+        out["datasets"] = {
+            k: {
+                "filename": v.path.name,
+                "label": v.label,
+                "valid": v.valid,
+                "row_count": v.row_count,
+                "columns": v.columns,
+            }
+            for k, v in bundle.statuses.items()
+        }
+        return out
+
+    @app.get("/api/v1/datasets/{dataset_key}")
+    def get_dataset(
+        dataset_key: str,
+        scenario: str | None = None,
+        node_count: int | None = None,
+        timing_jitter: float | None = None,
+        attack: str | None = None,
+        seed: int | None = None,
+    ) -> dict[str, Any]:
+        if dataset_key not in DATASET_SPECS:
+            raise HTTPException(status_code=404, detail=f"Unknown dataset '{dataset_key}'")
+        bundle = load_all_datasets()
+        df_map = {
+            "correlation_transitions": bundle.correlation_transitions,
+            "correlation_seed_means": bundle.correlation_seed_means,
+            "correlation_summary": bundle.correlation_summary,
+            "graph_runs": bundle.graph_runs,
+            "graph_summary": bundle.graph_summary,
+        }
+        df = df_map[dataset_key].copy()
+        total_rows = int(len(df))
+        if scenario and "scenario" in df.columns:
+            df = df[df["scenario"] == scenario]
+        if node_count is not None and "node_count" in df.columns:
+            df = df[df["node_count"] == node_count]
+        if timing_jitter is not None and "timing_jitter" in df.columns:
+            df = df[df["timing_jitter"].sub(timing_jitter).abs() < 1e-9]
+        if attack and "attack" in df.columns:
+            df = df[df["attack"] == attack]
+        if seed is not None and "seed" in df.columns:
+            df = df[df["seed"] == seed]
+
+        return {
+            "dataset_key": dataset_key,
+            "filename": str(DATASET_SPECS[dataset_key]["filename"]),
+            "columns": list(df.columns),
+            "total_rows": total_rows,
+            "filtered_rows": int(len(df)),
+            "rows": df.to_dict(orient="records"),
+        }
+
+    @app.get("/api/v1/analytics/summary")
+    def get_analytics_summary(
+        node_count: int | None = None,
+        timing_jitter: float = 0.0,
+    ) -> dict[str, Any]:
+        bundle = load_all_datasets()
+        matrix_df = build_scenario_comparison_matrix(bundle, node_count=node_count, timing_jitter=timing_jitter)
+        timing_df = compute_timing_jitter_deltas(bundle)
+        confusion_df = compute_graph_confusion_summary(bundle)
+        findings = derive_research_findings(bundle)
+        return {
+            "scenario_matrix": matrix_df.where(pd.notnull(matrix_df), None).to_dict(orient="records"),
+            "timing_deltas": timing_df.to_dict(orient="records"),
+            "confusion_summary": confusion_df.to_dict(orient="records"),
+            "findings": findings,
+        }
+
+    # ------------------------------------------------------------------
+    # Simulation Lifecycle: POST to Run/Create, GET to Retrieve
+    # ------------------------------------------------------------------
+
+    @app.post("/api/v1/simulations", response_model=SimulationCreatedResponse)
+    def create_simulation(req: SimulationCreateRequest, response: Response) -> SimulationCreatedResponse:
+        rec, cached = store.create_simulation(req)
+        response.status_code = status.HTTP_200_OK if cached else status.HTTP_201_CREATED
+        return SimulationCreatedResponse(
+            run_id=rec.run_id,
+            created_at=rec.created_at,
+            cached=cached,
+            config=rec.config,
+        )
+
+    @app.get(
+        "/api/v1/simulations/{run_id}",
+        response_model=ObserverSimulationResponse | EvaluatorSimulationResponse,
+    )
+    def get_simulation(
+        run_id: str,
+        perspective: Perspective = Query(default="observer"),
+        selected_edge: str | None = Query(default=None, description="Optional 'u,v' edge to inspect"),
+    ) -> ObserverSimulationResponse | EvaluatorSimulationResponse:
+        rec = store.get_simulation(run_id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail=f"Simulation '{run_id}' not found")
+        edge_pair = _parse_edge_param(selected_edge)
+        if perspective == "observer":
+            return project_observer_snapshot(
+                run_id=rec.run_id,
+                config=rec.config,
+                snapshot=rec.snapshot,
+                announcements_raw=rec.announcements,
+                selected_edge=edge_pair,
+            )
+        return project_evaluator_snapshot(
+            run_id=rec.run_id,
+            perspective=perspective,
+            config=rec.config,
+            snapshot=rec.snapshot,
+            selected_edge=edge_pair,
+        )
+
+    @app.get(
+        "/api/v1/simulations/{run_id}/trace",
+        response_model=ObserverTraceResponse | EvaluatorTraceResponse,
+    )
+    def get_simulation_trace(
+        run_id: str,
+        perspective: Perspective = Query(default="observer"),
+    ) -> ObserverTraceResponse | EvaluatorTraceResponse:
+        rec = store.get_simulation(run_id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail=f"Simulation '{run_id}' not found")
+        if perspective == "observer":
+            return project_observer_trace(
+                run_id=rec.run_id,
+                config=rec.config,
+                snapshot=rec.snapshot,
+                announcements_raw=rec.announcements,
+            )
+        return project_evaluator_trace(
+            run_id=rec.run_id,
+            perspective=perspective,
+            config=rec.config,
+            snapshot=rec.snapshot,
+        )
+
+    # ------------------------------------------------------------------
+    # Scenario Comparison Lifecycle: POST then GET
+    # ------------------------------------------------------------------
+
+    @app.post("/api/v1/comparisons", response_model=ComparisonCreatedResponse)
+    def create_comparison(req: ComparisonCreateRequest, response: Response) -> ComparisonCreatedResponse:
+        rec, cached = store.create_comparison(req)
+        response.status_code = status.HTTP_200_OK if cached else status.HTTP_201_CREATED
+        return ComparisonCreatedResponse(
+            comparison_id=rec.comparison_id,
+            created_at=rec.created_at,
+            cached=cached,
+            config=rec.config,
+        )
+
+    @app.get(
+        "/api/v1/comparisons/{comparison_id}",
+        response_model=ObserverComparisonResponse | EvaluatorComparisonResponse,
+    )
+    def get_comparison(
+        comparison_id: str,
+        perspective: Perspective = Query(default="observer"),
+    ) -> ObserverComparisonResponse | EvaluatorComparisonResponse:
+        rec = store.get_comparison(comparison_id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail=f"Comparison '{comparison_id}' not found")
+
+        if perspective == "observer":
+            obs_scenarios = {
+                sc: project_observer_snapshot(
+                    run_id=f"{rec.comparison_id}_{sc}",
+                    config=SimulationCreateRequest(
+                        scenario=sc,  # type: ignore[arg-type]
+                        node_count=rec.config.node_count,
+                        seed=rec.config.seed,
+                        epoch=rec.config.epoch,
+                        ttl=rec.config.ttl,
+                        transmission_delay=rec.config.transmission_delay,
+                        timing_jitter=rec.config.timing_jitter,
+                    ),
+                    snapshot=snap,
+                )
+                for sc, snap in rec.snapshots.items()
+            }
+            return ObserverComparisonResponse(
+                comparison_id=rec.comparison_id,
+                config=rec.config,
+                scenarios=obs_scenarios,  # type: ignore[arg-type]
+            )
+
+        eval_scenarios = {
+            sc: project_evaluator_snapshot(
+                run_id=f"{rec.comparison_id}_{sc}",
+                perspective=perspective,
+                config=SimulationCreateRequest(
+                    scenario=sc,  # type: ignore[arg-type]
+                    node_count=rec.config.node_count,
+                    seed=rec.config.seed,
+                    epoch=rec.config.epoch,
+                    ttl=rec.config.ttl,
+                    transmission_delay=rec.config.transmission_delay,
+                    timing_jitter=rec.config.timing_jitter,
+                ),
+                snapshot=snap,
+            )
+            for sc, snap in rec.snapshots.items()
+        }
+        return EvaluatorComparisonResponse(
+            comparison_id=rec.comparison_id,
+            perspective=perspective,
+            config=rec.config,
+            summary=rec.summary_rows,
+            scenarios=eval_scenarios,  # type: ignore[arg-type]
+        )
+
+    # ------------------------------------------------------------------
+    # Multi-Epoch Identity Investigation Lifecycle: POST then GET
+    # ------------------------------------------------------------------
+
+    @app.post("/api/v1/identity/investigations", response_model=IdentityInvestigationCreatedResponse)
+    def create_identity_investigation(
+        req: IdentityInvestigationCreateRequest,
+        response: Response,
+    ) -> IdentityInvestigationCreatedResponse:
+        rec, cached = store.create_investigation(req)
+        response.status_code = status.HTTP_200_OK if cached else status.HTTP_201_CREATED
+        return IdentityInvestigationCreatedResponse(
+            investigation_id=rec.investigation_id,
+            created_at=rec.created_at,
+            cached=cached,
+            config=rec.config,
+        )
+
+    @app.get(
+        "/api/v1/identity/investigations/{investigation_id}",
+        response_model=ObserverIdentityInvestigationResponse | EvaluatorIdentityInvestigationResponse,
+    )
+    def get_identity_investigation(
+        investigation_id: str,
+        perspective: Perspective = Query(default="observer"),
+    ) -> ObserverIdentityInvestigationResponse | EvaluatorIdentityInvestigationResponse:
+        rec = store.get_investigation(investigation_id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail=f"Investigation '{investigation_id}' not found")
+        if perspective == "observer":
+            return project_observer_identity_investigation(
+                investigation_id=rec.investigation_id,
+                config=rec.config,
+                multi_run=rec.multi_run,
+                corr_results=rec.corr_results,
+            )
+        return project_evaluator_identity_investigation(
+            investigation_id=rec.investigation_id,
+            perspective=perspective,
+            config=rec.config,
+            multi_run=rec.multi_run,
+            corr_results=rec.corr_results,
+        )
+
+    # ------------------------------------------------------------------
+    # Timing Tolerance Sweeps: POST then GET
+    # ------------------------------------------------------------------
+
+    @app.post("/api/v1/timing/sweeps", response_model=TimingSweepCreatedResponse)
+    def create_timing_sweep(
+        req: TimingSweepCreateRequest,
+        response: Response,
+    ) -> TimingSweepCreatedResponse:
+        rec, cached = store.create_sweep(req)
+        response.status_code = status.HTTP_200_OK if cached else status.HTTP_201_CREATED
+        return TimingSweepCreatedResponse(
+            sweep_id=rec.sweep_id,
+            created_at=rec.created_at,
+            cached=cached,
+            config=rec.config,
+        )
+
+    @app.get("/api/v1/timing/sweeps/{sweep_id}", response_model=TimingSweepResponse)
+    def get_timing_sweep(sweep_id: str) -> TimingSweepResponse:
+        rec = store.get_sweep(sweep_id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail=f"Timing sweep '{sweep_id}' not found")
+        return TimingSweepResponse(sweep_id=rec.sweep_id, config=rec.config, rows=rec.rows)
+
+    # ------------------------------------------------------------------
+    # Isolated Custom Studies (results/processed/custom_runs/)
+    # ------------------------------------------------------------------
+
+    @app.post(
+        "/api/v1/studies/custom",
+        response_model=CustomStudyJobResponse,
+        status_code=status.HTTP_202_ACCEPTED,
+    )
+    def start_custom_study(req: CustomStudyCreateRequest) -> CustomStudyJobResponse:
+        return store.start_custom_study(req)
+
+    @app.get("/api/v1/studies/jobs/{job_id}", response_model=CustomStudyJobResponse)
+    def get_custom_study_job(job_id: str) -> CustomStudyJobResponse:
+        job = store.get_job(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail=f"Custom study job '{job_id}' not found")
+        return job
+
+    @app.get("/api/v1/studies/custom")
+    def list_custom_studies() -> list[dict[str, Any]]:
+        runs = discover_custom_runs()
+        out = []
+        for item in runs:
+            clean = {k: v for k, v in item.items() if k != "path"}
+            out.append(clean)
+        return out
+
+    @app.get("/api/v1/studies/custom/{run_id}")
+    def get_custom_study_run(run_id: str) -> dict[str, Any]:
+        try:
+            run_dir = store.resolve_custom_run_dir(run_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if run_dir is None:
+            raise HTTPException(status_code=404, detail=f"Custom run '{run_id}' not found")
+
+        meta = pd.read_json(run_dir / "metadata.json", typ="series").to_dict()
+        summary_df = pd.read_csv(run_dir / "summary.csv")
+        transitions_df = pd.read_csv(run_dir / "transitions.csv")
+        return {
+            "metadata": meta,
+            "summary": summary_df.to_dict(orient="records"),
+            "transitions": transitions_df.to_dict(orient="records"),
+        }
+
+    return app
+
+
+app = create_app()

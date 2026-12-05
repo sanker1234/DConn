@@ -1,9 +1,33 @@
+# Python / virtual environment
 .venv/
 __pycache__/
 *.py[cod]
-.pytest_cache/
+*$py.class
 *.egg-info/
-.DS_Store
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Environment and local secrets
 .env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
+# OS and editor / agent tooling
+.DS_Store
+.agents/
+.claude/
+
+# Frontend dependencies and build artifacts
+node_modules/
+frontend/node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# Local logs and generated experiment outputs
+*.log
 results/raw/*
 results/processed/*

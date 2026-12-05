@@ -1,0 +1,407 @@
+import type {
+  EvaluatorNode,
+  EvaluatorSimulationResponse,
+  ObserverNode,
+  ObserverSimulationResponse,
+  ScopedSimulationResponse,
+} from "../../types/api";
+import { useWorkbenchStore } from "../../store/workbenchStore";
+import { formatCompactId } from "../../utils/topologyLayout";
+
+interface ContextualInspectorProps {
+  data: ScopedSimulationResponse;
+}
+
+function KvRow({ k, v }: { k: string; v: string }) {
+  return (
+    <div className="wb-kv-row">
+      <span className="wb-kv-k">{k}</span>
+      <span className="wb-kv-v">{v}</span>
+    </div>
+  );
+}
+
+function ObserverSelectionView({ data }: { data: ObserverSimulationResponse }) {
+  const selectedNodeId = useWorkbenchStore((s) => s.selectedNodeId);
+  const selectedEdge = useWorkbenchStore((s) => s.selectedEdge);
+  const selectNode = useWorkbenchStore((s) => s.selectNode);
+  const selectEdge = useWorkbenchStore((s) => s.selectEdge);
+
+  if (selectedEdge) {
+    const [u, v] = selectedEdge;
+    const nu = data.nodes.find((n) => n.slot === u);
+    const nv = data.nodes.find((n) => n.slot === v);
+    const uListsV = Boolean(
+      nu?.announcement?.neighbours && nv && nu.announcement.neighbours.includes(nv.visible_id),
+    );
+    const vListsU = Boolean(
+      nv?.announcement?.neighbours && nu && nv.announcement.neighbours.includes(nu.visible_id),
+    );
+    return (
+      <>
+        <div className="wb-kv-section">
+          <div className="wb-kv-sec-head">
+            <span className="wb-scope-tag is-obs">Observer-Visible Link</span>
+            <span className="mono" style={{ fontSize: 10, color: "#707989" }}>
+              Inferred
+            </span>
+          </div>
+          <KvRow k="Endpoint A" v={nu ? formatCompactId(nu.visible_id, "list") : `slot-${u}`} />
+          <KvRow k="Endpoint B" v={nv ? formatCompactId(nv.visible_id, "list") : `slot-${v}`} />
+          <KvRow k="Inference basis" v="Announcement list" />
+          <KvRow
+            k="Disclosure"
+            v={uListsV && vListsU ? "Mutual (A <-> B)" : "One-sided"}
+          />
+          <KvRow
+            k="Observed TXs"
+            v={`A=${nu?.tx_count ?? 0} · B=${nv?.tx_count ?? 0}`}
+          />
+        </div>
+        <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
+          {nu && (
+            <button type="button" className="wb-btn" onClick={() => selectNode(nu.slot)}>
+              Inspect {formatCompactId(nu.visible_id, "label")}
+            </button>
+          )}
+          {nv && (
+            <button type="button" className="wb-btn" onClick={() => selectNode(nv.slot)}>
+              Inspect {formatCompactId(nv.visible_id, "label")}
+            </button>
+          )}
+        </div>
+        <div className="wb-note">
+          Ground-truth link status and directional packet hops are excluded by the backend in
+          Observer (Public) mode.
+        </div>
+      </>
+    );
+  }
+
+  const node: ObserverNode | undefined =
+    data.nodes.find((n) => n.slot === selectedNodeId) ?? data.nodes[0];
+  if (!node) {
+    return <div className="wb-note">No observed senders in this trace.</div>;
+  }
+
+  const obsEvents = data.transmissions.filter((tx) => tx.sender_slot === node.slot);
+  const timesPreview =
+    obsEvents.length > 0
+      ? obsEvents
+          .slice(0, 3)
+          .map((tx) => `${tx.time.toFixed(2)}u/T${tx.ttl}`)
+          .join(", ") + (obsEvents.length > 3 ? ` (+${obsEvents.length - 3})` : "")
+      : "None";
+
+  const restricted = data.telemetry.disclosure_mode === "minimum_disclosure_token";
+  const disclosedNeighbours = node.announcement?.neighbours;
+  const adjacentEdges = data.inferred_edges.filter(
+    ([eu, ev]) => eu === node.slot || ev === node.slot,
+  );
+
+  return (
+    <>
+      <div className="wb-kv-section">
+        <div className="wb-kv-sec-head">
+          <span className="wb-scope-tag is-obs">Observer-Visible Sender</span>
+          <span className="mono" style={{ fontSize: 10, color: "#707989" }}>
+            Public Signal
+          </span>
+        </div>
+        <KvRow k="Visible ID" v={formatCompactId(node.visible_id, "list")} />
+        <KvRow k="TX broadcasts" v={`${node.tx_count}`} />
+        <KvRow k="TX times" v={timesPreview} />
+        <KvRow
+          k="Announcement"
+          v={
+            restricted
+              ? "Unlinked token pool"
+              : disclosedNeighbours
+              ? `Ordinary list (${disclosedNeighbours.length})`
+              : "None"
+          }
+        />
+      </div>
+
+      {adjacentEdges.length > 0 && (
+        <div className="wb-kv-section">
+          <div className="wb-kv-sec-head">
+            <span className="wb-dock-title">Inferred Links ({adjacentEdges.length})</span>
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+            {adjacentEdges.map(([eu, ev]) => {
+              const otherSlot = eu === node.slot ? ev : eu;
+              const other = data.nodes.find((x) => x.slot === otherSlot);
+              return (
+                <button
+                  key={`adj-${eu}-${ev}`}
+                  type="button"
+                  className="wb-btn"
+                  onClick={() => selectEdge([eu, ev])}
+                >
+                  ↔ {other ? formatCompactId(other.visible_id, "label") : otherSlot}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <div className="wb-note">
+        {restricted
+          ? "In B2/B3, presence announcement tokens use a separate HMAC context and cannot be linked to flood sender IDs by an Observer."
+          : "Receiver IDs, true node IDs, and unannounced mesh links are excluded in Observer (Public) mode."}
+      </div>
+    </>
+  );
+}
+
+function EvaluatorSelectionView({ data }: { data: EvaluatorSimulationResponse }) {
+  const selectedNodeId = useWorkbenchStore((s) => s.selectedNodeId);
+  const selectedEdge = useWorkbenchStore((s) => s.selectedEdge);
+  const selectNode = useWorkbenchStore((s) => s.selectNode);
+  const selectEdge = useWorkbenchStore((s) => s.selectEdge);
+
+  if (selectedEdge) {
+    const [u, v] = selectedEdge;
+    const cls = data.edge_classifications.find(
+      (e) => Math.min(e.u, e.v) === Math.min(u, v) && Math.max(e.u, e.v) === Math.max(u, v),
+    );
+    const nu = data.nodes.find((n) => n.id === u);
+    const nv = data.nodes.find((n) => n.id === v);
+    const hops = data.transmissions.filter(
+      (tx) =>
+        (tx.sender === u && tx.receiver === v) || (tx.sender === v && tx.receiver === u),
+    );
+
+    return (
+      <>
+        <div className="wb-kv-section">
+          <div className="wb-kv-sec-head">
+            <span className="wb-scope-tag is-obs">Observer-Visible</span>
+          </div>
+          <KvRow k="Visible A" v={nu ? formatCompactId(nu.visible_id, "list") : String(u)} />
+          <KvRow k="Visible B" v={nv ? formatCompactId(nv.visible_id, "list") : String(v)} />
+          <KvRow k="Status" v={cls ? cls.status.toUpperCase() : "UNKNOWN"} />
+        </div>
+        <div className="wb-kv-section">
+          <div className="wb-kv-sec-head">
+            <span className="wb-scope-tag is-eval">Evaluator Truth</span>
+          </div>
+          <KvRow k="Endpoints" v={`node-${u} <-> node-${v}`} />
+          <KvRow
+            k="Recorded hops"
+            v={
+              hops.length > 0
+                ? hops
+                    .slice(0, 4)
+                    .map((h) => `${h.sender}->${h.receiver}@${h.time.toFixed(2)}u`)
+                    .join(", ")
+                : "None in flood"
+            }
+          />
+        </div>
+        <div style={{ display: "flex", gap: 6 }}>
+          <button type="button" className="wb-btn" onClick={() => selectNode(u)}>
+            Inspect node-{u}
+          </button>
+          <button type="button" className="wb-btn" onClick={() => selectNode(v)}>
+            Inspect node-{v}
+          </button>
+        </div>
+      </>
+    );
+  }
+
+  const node: EvaluatorNode | undefined =
+    data.nodes.find((n) => n.id === selectedNodeId) ?? data.nodes[0];
+  if (!node) return null;
+
+  const role =
+    node.id === 0
+      ? "Flood source"
+      : node.delivered
+      ? node.tx_count > 0
+        ? "Relay (forwards)"
+        : "Delivered leaf"
+      : "Unreached";
+
+  const adjacentEdges = data.edge_classifications.filter(
+    (ec) => ec.u === node.id || ec.v === node.id,
+  );
+
+  return (
+    <>
+      <div className="wb-kv-section">
+        <div className="wb-kv-sec-head">
+          <span className="wb-scope-tag is-obs">Observer-Visible</span>
+        </div>
+        <KvRow k="Visible ID" v={formatCompactId(node.visible_id, "list")} />
+        <KvRow k="TX broadcasts" v={String(node.tx_count)} />
+        <KvRow
+          k="Announcement"
+          v={
+            node.announcement && Array.isArray(node.announcement.neighbours)
+              ? `Ordinary (${node.announcement.neighbours.length} IDs)`
+              : "Restricted token"
+          }
+        />
+      </div>
+
+      <div className="wb-kv-section">
+        <div className="wb-kv-sec-head">
+          <span className="wb-scope-tag is-eval">Evaluator Truth</span>
+        </div>
+        <KvRow k="True node ID" v={`node-${node.id}`} />
+        <KvRow k="Role" v={role} />
+        <KvRow k="Truth degree" v={String(node.degree)} />
+        <KvRow
+          k="Delivery sim time"
+          v={node.delivery_time !== null ? `${node.delivery_time.toFixed(4)} u` : "Not reached"}
+        />
+        <KvRow
+          k="Truth neighbours"
+          v={node.neighbours.length ? node.neighbours.join(", ") : "None"}
+        />
+        <KvRow
+          k="Inferred links"
+          v={node.inferred_neighbours.length ? node.inferred_neighbours.join(", ") : "0"}
+        />
+      </div>
+
+      {adjacentEdges.length > 0 && (
+        <div className="wb-kv-section">
+          <div className="wb-kv-sec-head">
+            <span className="wb-dock-title">Adjacent Edges ({adjacentEdges.length})</span>
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+            {adjacentEdges.map((ec) => {
+              const other = ec.u === node.id ? ec.v : ec.u;
+              return (
+                <button
+                  key={`ev-adj-${ec.u}-${ec.v}`}
+                  type="button"
+                  className="wb-btn"
+                  onClick={() => selectEdge([ec.u, ec.v])}
+                >
+                  ↔ n{other} [{ec.status.toUpperCase()}]
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function ContextualInspector({ data }: ContextualInspectorProps) {
+  const inspectorTab = useWorkbenchStore((s) => s.inspectorTab);
+  const setInspectorTab = useWorkbenchStore((s) => s.setInspectorTab);
+  const isObserver = data.perspective === "observer";
+
+  return (
+    <aside className="wb-dock" aria-label="Contextual Inspector">
+      <div className="wb-dock-head">
+        <span className="wb-dock-title">Contextual Inspector</span>
+        <span className={`wb-scope-tag ${isObserver ? "is-obs" : "is-eval"}`}>
+          {isObserver ? "Observer (Public)" : "Evaluator"}
+        </span>
+      </div>
+
+      <div className="wb-insp-tabs" role="tablist">
+        {(["selection", "announcements", "telemetry"] as const).map((tab) => (
+          <button
+            key={tab}
+            type="button"
+            className={`wb-insp-tab ${inspectorTab === tab ? "is-active" : ""}`}
+            onClick={() => setInspectorTab(tab)}
+          >
+            {tab}
+          </button>
+        ))}
+      </div>
+
+      <div className="wb-dock-scroll">
+        {inspectorTab === "selection" &&
+          (isObserver ? (
+            <ObserverSelectionView data={data} />
+          ) : (
+            <EvaluatorSelectionView data={data} />
+          ))}
+
+        {inspectorTab === "announcements" && (
+          <div>
+            {(isObserver
+              ? data.announcements
+              : (data.nodes as EvaluatorNode[])
+                  .map((n) => n.announcement)
+                  .filter((a): a is Record<string, unknown> => Boolean(a))
+            ).map((ann, idx) => {
+              const ident = String(ann.identity ?? "");
+              const nbs = Array.isArray(ann.neighbours)
+                ? (ann.neighbours as unknown[]).map((x) => formatCompactId(String(x), "label"))
+                : null;
+              return (
+                <div key={`ann-${idx}`} className="wb-kv-section">
+                  <KvRow k="Identity" v={formatCompactId(ident, "list")} />
+                  <KvRow k="Epoch" v={String(ann.epoch ?? "")} />
+                  {nbs !== null ? (
+                    <KvRow k={`Neighbours (${nbs.length})`} v={nbs.join(", ") || "None"} />
+                  ) : (
+                    <KvRow k="Token" v="Minimum-disclosure (omits neighbours)" />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {inspectorTab === "telemetry" &&
+          (isObserver ? (
+            <div className="wb-kv-section">
+              <div className="wb-kv-sec-head">
+                <span className="wb-scope-tag is-obs">Observer Scope</span>
+              </div>
+              <KvRow k="Observed senders" v={String(data.telemetry.observed_nodes)} />
+              <KvRow k="Inferred links" v={String(data.telemetry.inferred_link_count)} />
+              <KvRow k="Observed TXs" v={String(data.telemetry.observed_tx_count)} />
+              <KvRow k="Announcements" v={String(data.announcements.length)} />
+              <KvRow k="Disclosure" v={data.telemetry.disclosure_mode} />
+            </div>
+          ) : (
+            <div className="wb-kv-section">
+              <div className="wb-kv-sec-head">
+                <span className="wb-scope-tag is-eval">Evaluator Metrics</span>
+              </div>
+              <KvRow k="Delivery ratio" v={`${(data.delivery_ratio * 100).toFixed(1)}%`} />
+              <KvRow
+                k="Mean latency"
+                v={
+                  data.latency_stats.mean_latency !== null
+                    ? `${data.latency_stats.mean_latency.toFixed(4)} u`
+                    : "N/A"
+                }
+              />
+              <KvRow
+                k="P95 latency"
+                v={
+                  data.latency_stats.p95_latency !== null
+                    ? `${data.latency_stats.p95_latency.toFixed(4)} u`
+                    : "N/A"
+                }
+              />
+              <KvRow k="Transmissions" v={String(data.overhead.transmissions)} />
+              <KvRow k="Duplicate drops" v={String(data.duplicate_drops)} />
+              <KvRow
+                k="TP / FP / FN"
+                v={`${data.metrics.true_positives} / ${data.metrics.false_positives} / ${data.metrics.false_negatives}`}
+              />
+              <KvRow k="Graph F1" v={data.metrics.f1_score.toFixed(4)} />
+              <KvRow k="Jaccard" v={data.metrics.jaccard.toFixed(4)} />
+            </div>
+          ))}
+      </div>
+    </aside>
+  );
+}
