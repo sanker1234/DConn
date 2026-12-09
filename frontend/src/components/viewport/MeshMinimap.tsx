@@ -39,9 +39,17 @@ export function MeshMinimap({ nodes, edges }: MeshMinimapProps) {
                 y1={pad + p1.y2d * (h - pad * 2)}
                 x2={pad + p2.x2d * (w - pad * 2)}
                 y2={pad + p2.y2d * (h - pad * 2)}
-                stroke={isSel ? "#c7934b" : edge.kind === "fp" ? "#b85c5c" : "#3a4556"}
-                strokeWidth={isSel ? 1.5 : 0.8}
-                strokeOpacity={0.75}
+                stroke={
+                  isSel
+                    ? "#C58A35"
+                    : edge.kind === "fp"
+                    ? "#D34C55"
+                    : edge.kind === "tp"
+                    ? "#168B83"
+                    : "#CBD5E1"
+                }
+                strokeWidth={isSel ? 1.6 : 0.9}
+                strokeOpacity={0.9}
               />
             );
           })}
@@ -53,7 +61,7 @@ export function MeshMinimap({ nodes, edges }: MeshMinimapProps) {
               cx={pad + n.x2d * (w - pad * 2)}
               cy={pad + n.y2d * (h - pad * 2)}
               r={isSel ? 3.5 : 2.3}
-              fill={isSel ? "#c7934b" : "#8393a8"}
+              fill={isSel ? "#C58A35" : "#475569"}
               style={{ cursor: "pointer" }}
               onClick={() => selectNode(n.key)}
             />

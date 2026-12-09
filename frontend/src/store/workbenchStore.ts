@@ -3,11 +3,14 @@ import type {
   ComparisonConfig,
   CorrelationAttackKind,
   ElevationMode,
+  GraphAttackMode,
   IdentityInvestigationConfig,
   Perspective,
   ProjectionMode,
   ScenarioCode,
   SimulationConfig,
+  TTLInferenceConfig,
+  TTLInferenceTarget,
   TimingSweepConfig,
   WorkspaceId,
 } from "../types/api";
@@ -21,7 +24,7 @@ export interface LayerVisibility {
 
 export type InspectorTab = "selection" | "announcements" | "telemetry";
 export type EventStatusFilter = "all" | "active" | "done" | "wait";
-export type ExperimentSubView = "matrix" | "sweeps" | "custom";
+export type ExperimentSubView = "matrix" | "sweeps" | "stage4" | "custom";
 export type TimingSubView = "telemetry" | "sweeps" | "explorer";
 
 interface WorkbenchState {
@@ -65,9 +68,13 @@ interface WorkbenchState {
   identitySearch: string;
 
   // Stage 4: Graph Forensics & Timing Lab shared state
+  graphAttackMode: GraphAttackMode;
   graphConfig: SimulationConfig;
   graphSelectedNodeKey: number | null;
   graphSelectedEdge: [number, number] | null;
+  ttlConfig: TTLInferenceConfig;
+  ttlInferenceId: string | null;
+  ttlEvalTarget: TTLInferenceTarget;
   timingSubView: TimingSubView;
   timingSweepConfig: TimingSweepConfig;
 
@@ -110,10 +117,14 @@ interface WorkbenchState {
   openScenarioInSimulator: (patch: Partial<SimulationConfig>) => void;
   openScenarioInIdentityLab: (patch: Partial<IdentityInvestigationConfig>) => void;
 
-  // Stage 4 Actions
+  // Stage 4 & Priority 2 Actions
+  setGraphAttackMode: (mode: GraphAttackMode) => void;
   setGraphConfig: (cfg: SimulationConfig) => void;
   setGraphSelectedNodeKey: (nodeKey: number | null) => void;
   setGraphSelectedEdge: (edge: [number, number] | null) => void;
+  setTtlConfig: (cfg: TTLInferenceConfig) => void;
+  setTtlInferenceId: (inferenceId: string | null) => void;
+  setTtlEvalTarget: (target: TTLInferenceTarget) => void;
   setTimingSubView: (view: TimingSubView) => void;
   setTimingSweepConfig: (cfg: TimingSweepConfig) => void;
 }
@@ -186,6 +197,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => ({
   identitySelectedTransitionIdx: 0,
   identitySearch: "",
 
+  graphAttackMode: "announcement_only",
   graphConfig: {
     scenario: "B0",
     node_count: 16,
@@ -198,6 +210,24 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => ({
   },
   graphSelectedNodeKey: null,
   graphSelectedEdge: null,
+  ttlConfig: {
+    scenario: "B3",
+    node_count: 16,
+    seed: 11,
+    epoch: 1,
+    num_messages: 6,
+    ttl: 10,
+    transmission_delay: 1.0,
+    timing_jitter: 0.2,
+    delay_padding: 0.0,
+    extra_edge_probability: 0.15,
+    timing_seed: 1000,
+    workload_seed: 2000,
+    mode: "unique_candidate_only",
+    max_parent_candidates: null,
+  },
+  ttlInferenceId: null,
+  ttlEvalTarget: "first_arrival_forwarding_edges",
   timingSubView: "telemetry",
   timingSweepConfig: {
     node_count: 30,
@@ -229,19 +259,27 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => ({
     }),
 
   setPerspective: (perspective) =>
-    set((state) => ({
-      perspective,
-      // Switching to Observer must never carry Evaluator-only edge selection or degree elevation
-      selectedEdge: perspective === "observer" ? null : state.selectedEdge,
-      selectedNodeId: perspective === "observer" ? 0 : state.selectedNodeId,
-      graphSelectedEdge: perspective === "observer" ? null : state.graphSelectedEdge,
-      graphSelectedNodeKey: perspective === "observer" ? null : state.graphSelectedNodeKey,
-      selectedEventIdx: null,
-      elevationMode:
-        perspective === "observer" && state.elevationMode === "eval_degree"
-          ? "synthetic_tx"
-          : state.elevationMode,
-    })),
+    set((state) => {
+      const toObserver = perspective === "observer";
+      const crossesObserverBoundary = (state.perspective === "observer") !== toObserver;
+      return {
+        perspective,
+        // Crossing Observer <-> Evaluator changes node/edge indexing (pseudonym slot vs internal physical ID)
+        // and lane naming (chain-X vs node-X), so perspective-specific selections and search are cleared
+        // without discarding shared scenario configs or evaluator-to-evaluator state.
+        selectedEdge: crossesObserverBoundary ? null : state.selectedEdge,
+        selectedNodeId: crossesObserverBoundary ? (toObserver ? 0 : null) : state.selectedNodeId,
+        graphSelectedEdge: crossesObserverBoundary ? null : state.graphSelectedEdge,
+        graphSelectedNodeKey: crossesObserverBoundary ? null : state.graphSelectedNodeKey,
+        identitySearch: crossesObserverBoundary ? "" : state.identitySearch,
+        ttlEvalTarget: toObserver ? "first_arrival_forwarding_edges" : state.ttlEvalTarget,
+        selectedEventIdx: null,
+        elevationMode:
+          toObserver && state.elevationMode === "eval_degree"
+            ? "synthetic_tx"
+            : state.elevationMode,
+      };
+    }),
 
   setProjection: (projection) =>
     set((state) => ({
@@ -368,6 +406,12 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => ({
       };
     }),
 
+  setGraphAttackMode: (graphAttackMode) =>
+    set({
+      graphAttackMode,
+      graphSelectedNodeKey: null,
+      graphSelectedEdge: null,
+    }),
   setGraphConfig: (graphConfig) =>
     set({
       graphConfig,
@@ -389,6 +433,22 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => ({
         : null,
       graphSelectedNodeKey: null,
     }),
+  setTtlConfig: (ttlConfig) =>
+    set({
+      ttlConfig,
+      ttlInferenceId: null,
+      graphSelectedNodeKey: null,
+      graphSelectedEdge: null,
+    }),
+  setTtlInferenceId: (ttlInferenceId) => set({ ttlInferenceId }),
+  setTtlEvalTarget: (ttlEvalTarget) =>
+    set((state) => ({
+      ttlEvalTarget:
+        state.perspective === "observer"
+          ? "first_arrival_forwarding_edges"
+          : ttlEvalTarget,
+      graphSelectedEdge: null,
+    })),
   setTimingSubView: (timingSubView) => set({ timingSubView }),
   setTimingSweepConfig: (timingSweepConfig) => set({ timingSweepConfig }),
 }));

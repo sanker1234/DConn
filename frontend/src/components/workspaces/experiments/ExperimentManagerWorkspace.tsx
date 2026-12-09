@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
-import { Cpu, Database, FolderArchive, Layers } from "lucide-react";
-import { fetchMetadata, listCustomStudies } from "../../../api/client";
+import { Cpu, Database, Eye, FolderArchive, Image as ImageIcon, Layers, ShieldAlert } from "lucide-react";
+import { fetchMetadata, fetchStage4Datasets, listCustomStudies } from "../../../api/client";
 import { useWorkbenchStore } from "../../../store/workbenchStore";
 import type { ExperimentSubView } from "../../../store/workbenchStore";
 import { ScenarioComparisonPane } from "./ScenarioComparisonPane";
 import { ParameterSweepPane } from "./ParameterSweepPane";
+import { Stage4GalleryPane } from "./Stage4GalleryPane";
 import { CustomStudiesPane } from "./CustomStudiesPane";
 
 export function ExperimentManagerWorkspace() {
@@ -25,6 +26,12 @@ export function ExperimentManagerWorkspace() {
   const customRunsQuery = useQuery({
     queryKey: ["custom-studies-list"],
     queryFn: listCustomStudies,
+  });
+
+  const stage4DatasetsQuery = useQuery({
+    queryKey: ["stage4-datasets-catalog"],
+    queryFn: fetchStage4Datasets,
+    staleTime: Infinity,
   });
 
   const navItems: {
@@ -48,6 +55,14 @@ export function ExperimentManagerWorkspace() {
       Icon: Database,
     },
     {
+      id: "stage4",
+      label: "Stage 4 Benchmarks",
+      detail: stage4DatasetsQuery.data
+        ? `${stage4DatasetsQuery.data.length} CSVs · 5 PNG figures`
+        : "Stage 4 CSVs & figures",
+      Icon: ImageIcon,
+    },
+    {
       id: "custom",
       label: "Custom Studies",
       detail: `${customRunsQuery.data?.length ?? 0} isolated runs`,
@@ -55,39 +70,44 @@ export function ExperimentManagerWorkspace() {
     },
   ];
 
+  const isObserver = perspective === "observer";
+
   return (
-    <div className="wb-workspace-fill">
-      <PanelGroup direction="horizontal" autoSaveId="dconn-exp-manager-v1">
-        {/* Left Dock: MATLAB-inspired Experiment Browser */}
-        <Panel defaultSize={19} minSize={14} maxSize={30} className="wb-panel">
+    <div className="wb-workspace-fill wb-exp-workspace">
+      <PanelGroup direction="horizontal" autoSaveId="dconn-exp-manager-v2">
+        {/* Left Dock: Experiment Browser */}
+        <Panel defaultSize={20} minSize={14} maxSize={32} className="wb-panel wb-dock-sidebar">
           <div className="wb-panel-head">
-            <span className="wb-panel-title">Experiment Browser</span>
-            <span className="wb-pill">MATLAB Style</span>
+            <span className="wb-panel-title">Experiments</span>
+            <span className="wb-pill">Research Suite</span>
           </div>
           <div className="wb-panel-body">
-            <div className="wb-tree-group">
+            <div className="wb-tree-group" role="navigation" aria-label="Experiment views">
               <div className="wb-tree-group-label">WORKBENCH VIEWS</div>
               {navItems.map(({ id, label, Icon }) => (
                 <button
                   key={id}
                   type="button"
                   className={`wb-tree-item ${subView === id ? "is-selected" : ""}`}
+                  aria-current={subView === id ? "page" : undefined}
                   onClick={() => setSubView(id)}
                 >
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                    <Icon size={12} style={{ flexShrink: 0, color: "#707989" }} />
+                  <span className="wb-tree-item-label">
+                    <Icon size={12} className="wb-nav-icon" aria-hidden="true" />
                     <span>{label}</span>
                   </span>
                 </button>
               ))}
-              <div className="wb-note" style={{ padding: "2px 6px 6px 6px" }}>
+              <div className="wb-note wb-nav-detail">
                 {navItems.find((x) => x.id === subView)?.detail}
               </div>
             </div>
 
             <div className="wb-tree-group">
               <div className="wb-tree-group-label">CANONICAL INVENTORIES</div>
-              {metaQuery.data ? (
+              {metaQuery.error ? (
+                <div className="wb-note wb-nav-detail">Unable to load metadata.</div>
+              ) : metaQuery.data ? (
                 <div className="wb-kv-section" style={{ marginBottom: 4 }}>
                   <div className="wb-kv-row">
                     <span className="wb-kv-k">Scenarios</span>
@@ -107,9 +127,7 @@ export function ExperimentManagerWorkspace() {
                   </div>
                 </div>
               ) : (
-                <div className="wb-note" style={{ padding: "4px 6px" }}>
-                  Loading metadata...
-                </div>
+                <div className="wb-note wb-nav-detail">Loading metadata...</div>
               )}
             </div>
 
@@ -133,14 +151,14 @@ export function ExperimentManagerWorkspace() {
                       setSubView("custom");
                     }}
                   >
-                    <span className="wb-tree-id">{run.run_id.replace("custom_correlation_", "")}</span>
+                    <span className="wb-tree-id">
+                      {run.run_id.replace("custom_correlation_", "")}
+                    </span>
                     <span className="wb-tree-meta">N={run.node_counts.join(",")}</span>
                   </button>
                 ))
               ) : (
-                <div className="wb-note" style={{ padding: "4px 6px" }}>
-                  None yet under custom_runs/
-                </div>
+                <div className="wb-note wb-nav-detail">None yet under custom_runs/</div>
               )}
             </div>
           </div>
@@ -149,23 +167,34 @@ export function ExperimentManagerWorkspace() {
         <PanelResizeHandle className="wb-resize-handle-v" />
 
         {/* Main Experiment Workspace Area */}
-        <Panel defaultSize={81} minSize={55} className="wb-exp-main-panel">
-          <div className="wb-exp-subtabs">
-            {navItems.map(({ id, label, Icon }) => (
-              <button
-                key={id}
-                type="button"
-                className={`wb-exp-subtab ${subView === id ? "is-active" : ""}`}
-                onClick={() => setSubView(id)}
-              >
-                <Icon size={12} />
-                <span>{label}</span>
-              </button>
-            ))}
+        <Panel defaultSize={80} minSize={55} className="wb-exp-main-panel">
+          <div className="wb-exp-subtabs-bar">
+            <div className="wb-exp-subtabs" role="tablist" aria-label="Experiment Manager sections">
+              {navItems.map(({ id, label, Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={subView === id}
+                  className={`wb-exp-subtab ${subView === id ? "is-active" : ""}`}
+                  onClick={() => setSubView(id)}
+                >
+                  <Icon size={12} aria-hidden="true" />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+            <div className="wb-exp-subtabs-meta">
+              <span className={`wb-prov-badge ${isObserver ? "is-obs" : "is-eval"}`}>
+                {isObserver ? <Eye size={11} aria-hidden="true" /> : <ShieldAlert size={11} aria-hidden="true" />}
+                <span>{isObserver ? "Observer" : "Evaluator"}</span>
+              </span>
+            </div>
           </div>
 
           {subView === "matrix" ? <ScenarioComparisonPane perspective={perspective} /> : null}
           {subView === "sweeps" ? <ParameterSweepPane /> : null}
+          {subView === "stage4" ? <Stage4GalleryPane /> : null}
           {subView === "custom" ? <CustomStudiesPane /> : null}
         </Panel>
       </PanelGroup>

@@ -4,14 +4,22 @@ from __future__ import annotations
 
 from typing import Any
 
-from dashboard.services.simulation_service import LiveGraphSnapshot
+from dconn_api.services.simulation_service import LiveGraphSnapshot
 from dconn_api.schemas import (
+    EvaluatorAnnouncementMetrics,
     EvaluatorAttackMetrics,
     EvaluatorEdgeClassification,
     EvaluatorEpochDetail,
     EvaluatorIdentityInvestigationResponse,
     EvaluatorNode,
     EvaluatorSimulationResponse,
+    EvaluatorTTLCandidateEdge,
+    EvaluatorTTLCandidateObservation,
+    EvaluatorTTLInferenceResponse,
+    EvaluatorTTLNode,
+    EvaluatorTTLScenarioView,
+    EvaluatorTTLTargetMetrics,
+    EvaluatorTTLTargetView,
     EvaluatorTraceResponse,
     EvaluatorTransitionResult,
     IdentityInvestigationCreateRequest,
@@ -21,13 +29,20 @@ from dconn_api.schemas import (
     ObserverIdentityInvestigationResponse,
     ObserverNode,
     ObserverSimulationResponse,
+    ObserverTTLCandidateEdge,
+    ObserverTTLCandidateObservation,
+    ObserverTTLDiagnostics,
+    ObserverTTLInferenceResponse,
+    ObserverTTLScenarioView,
     ObserverTelemetry,
     ObserverTraceResponse,
     ObserverTransitionPredictions,
     ObserverTransmissionEvent,
     EvaluatorTransmissionEvent,
     Perspective,
+    ScenarioCode,
     SimulationCreateRequest,
+    TTLInferenceCreateRequest,
 )
 
 
@@ -338,6 +353,14 @@ def project_observer_identity_investigation(
             }
             for ev in sim_res.observer_events
         ]
+        safe_events.sort(
+            key=lambda ev: (
+                float(ev["time"]),
+                str(ev["sender"]),
+                str(ev["message_id"]),
+                int(ev["ttl"]),
+            )
+        )
         epochs_out.append(
             ObserverEpochTimeline(
                 epoch=int(epoch),
@@ -389,6 +412,14 @@ def project_evaluator_identity_investigation(
             }
             for ev in sim_res.observer_events
         ]
+        safe_events.sort(
+            key=lambda ev: (
+                float(ev["time"]),
+                str(ev["sender"]),
+                str(ev["message_id"]),
+                int(ev["ttl"]),
+            )
+        )
         epochs_out.append(
             EvaluatorEpochDetail(
                 epoch=int(epoch),
@@ -443,4 +474,397 @@ def project_evaluator_identity_investigation(
         config=config,
         epochs=epochs_out,
         transitions=transitions_out,
+    )
+
+
+def _supporting_observation_indices(ttl_result: Any) -> dict[tuple[str, str], list[int]]:
+    resolved_cap = ttl_result.max_parent_candidates
+    edge_obs: dict[tuple[str, str], list[int]] = {}
+    for obs_idx, obs in enumerate(ttl_result.candidate_observations):
+        parent_count = len(obs.candidate_parents)
+        if parent_count == 0:
+            continue
+        if resolved_cap is not None and parent_count > resolved_cap:
+            continue
+        for parent_id in obs.candidate_parents:
+            pair = tuple(sorted((str(parent_id), str(obs.child_identity))))
+            edge_obs.setdefault(pair, []).append(obs_idx)
+    return edge_obs
+
+
+def _build_ttl_diagnostics_schema(diag: Any) -> ObserverTTLDiagnostics:
+    return ObserverTTLDiagnostics(
+        evaluated_child_events=int(diag.evaluated_child_events),
+        no_candidate_events=int(diag.no_candidate_events),
+        unique_candidate_events=int(diag.unique_candidate_events),
+        ambiguous_events=int(diag.ambiguous_events),
+        mean_candidate_set_size=float(diag.mean_candidate_set_size),
+        max_candidate_set_size=int(diag.max_candidate_set_size),
+        unique_candidate_fraction=float(diag.unique_candidate_fraction),
+    )
+
+
+def project_observer_ttl_inference(
+    *,
+    inference_id: str,
+    config: TTLInferenceCreateRequest,
+    graph: Any,
+    scenarios: dict[str, Any],
+    selected_edge: tuple[int, int] | None = None,
+) -> ObserverTTLInferenceResponse:
+    """Strictly project TTL inference outputs into Observer-only response fields."""
+    scenario_views: dict[ScenarioCode, ObserverTTLScenarioView] = {}
+
+    for sc_name in ("B0", "B1", "B2", "B3"):
+        stored_sc = scenarios[sc_name]
+        wr = stored_sc.workload_result
+        ttl_res = stored_sc.ttl_result
+        restricted = sc_name in ("B2", "B3")
+
+        sanitized_anns = sorted(
+            (ann for ann in (_sanitize_announcement(a) for a in wr.announcements) if ann is not None),
+            key=lambda a: a.identity,
+        )
+        ann_by_identity = {ann.identity: ann for ann in sanitized_anns}
+
+        tx_counts_by_vis: dict[str, int] = {}
+        for ev in wr.observer_events:
+            sender_vis = str(ev["sender"])
+            tx_counts_by_vis[sender_vis] = tx_counts_by_vis.get(sender_vis, 0) + 1
+
+        # B2/B3 must never link announcement_id tokens to silent nodes; include only
+        # senders actually observed in observer_events. Sort strictly by visible_id.
+        if restricted:
+            visible_ids = sorted(tx_counts_by_vis.keys())
+        else:
+            visible_ids = sorted(set(tx_counts_by_vis.keys()) | set(ann_by_identity.keys()))
+
+        vis_to_slot: dict[str, int] = {}
+        obs_nodes: list[ObserverNode] = []
+        for slot, vis_id in enumerate(visible_ids):
+            vis_to_slot[vis_id] = slot
+            node_idx = wr.identity_to_node.get(vis_id)
+            attrs = graph.nodes[node_idx] if node_idx is not None and node_idx in graph else {}
+            obs_nodes.append(
+                ObserverNode(
+                    slot=slot,
+                    x=float(attrs.get("x", 0.5)),
+                    y=float(attrs.get("y", 0.5)),
+                    visible_id=vis_id,
+                    short_id=vis_id[:12] + ("..." if len(vis_id) > 12 else ""),
+                    tx_count=tx_counts_by_vis.get(vis_id, 0),
+                    announcement=None if restricted else ann_by_identity.get(vis_id),
+                )
+            )
+
+        obs_txs = [
+            ObserverTransmissionEvent(
+                event_idx=idx + 1,
+                sender_slot=vis_to_slot[str(ev["sender"])],
+                sender_visible=str(ev["sender"]),
+                ttl=int(ev["ttl"]),
+                time=float(ev["time"]),
+                message_id=str(ev["message_id"]),
+            )
+            for idx, ev in enumerate(wr.observer_events)
+            if str(ev["sender"]) in vis_to_slot
+        ]
+
+        edge_obs_map = _supporting_observation_indices(ttl_res)
+        obs_observations = [
+            ObserverTTLCandidateObservation(
+                message_id=str(obs.message_id),
+                child_slot=vis_to_slot[str(obs.child_identity)],
+                child_visible=str(obs.child_identity),
+                child_ttl=int(obs.child_ttl),
+                child_time=float(obs.child_time),
+                candidate_parent_slots=[vis_to_slot[str(p)] for p in obs.candidate_parents],
+                candidate_parents=[str(p) for p in obs.candidate_parents],
+                candidate_count=len(obs.candidate_parents),
+            )
+            for obs in ttl_res.candidate_observations
+        ]
+
+        obs_cand_edges: list[ObserverTTLCandidateEdge] = []
+        cand_slot_pairs: set[tuple[int, int]] = set()
+        for a_vis, b_vis in sorted(ttl_res.candidate_edges):
+            sa = vis_to_slot[str(a_vis)]
+            sb = vis_to_slot[str(b_vis)]
+            if sa == sb:
+                continue
+            if sa < sb:
+                u_slot, v_slot, u_vis, v_vis = sa, sb, str(a_vis), str(b_vis)
+            else:
+                u_slot, v_slot, u_vis, v_vis = sb, sa, str(b_vis), str(a_vis)
+            pair_vis = (str(a_vis), str(b_vis))
+            cand_slot_pairs.add((u_slot, v_slot))
+            obs_cand_edges.append(
+                ObserverTTLCandidateEdge(
+                    u_slot=u_slot,
+                    v_slot=v_slot,
+                    u_visible=u_vis,
+                    v_visible=v_vis,
+                    support=int(ttl_res.candidate_edge_support.get(pair_vis, 0)),
+                    fractional_weight=float(
+                        ttl_res.candidate_edge_fractional_weight.get(pair_vis, 0.0)
+                    ),
+                    supporting_observation_indices=edge_obs_map.get(pair_vis, []),
+                )
+            )
+        obs_cand_edges.sort(key=lambda e: (e.u_slot, e.v_slot))
+
+        ann_inferred = sorted(
+            {
+                (
+                    min(vis_to_slot[str(u)], vis_to_slot[str(v)]),
+                    max(vis_to_slot[str(u)], vis_to_slot[str(v)]),
+                )
+                for u, v in wr.observer_result.inferred_edges
+                if str(u) in vis_to_slot and str(v) in vis_to_slot and u != v
+            }
+        )
+
+        obs_selected: tuple[int, int] | None = None
+        if selected_edge is not None:
+            cand_pair = (min(int(selected_edge[0]), int(selected_edge[1])), max(int(selected_edge[0]), int(selected_edge[1])))
+            if cand_pair in cand_slot_pairs:
+                obs_selected = cand_pair
+
+        disclosure_mode = "minimum_disclosure_token" if restricted else "ordinary_list"
+        scenario_views[sc_name] = ObserverTTLScenarioView(  # type: ignore[index]
+            scenario=sc_name,  # type: ignore[arg-type]
+            disclosure_mode=disclosure_mode,
+            observed_nodes=len(obs_nodes),
+            observed_tx_count=len(obs_txs),
+            observed_announcements=len(sanitized_anns),
+            nodes=obs_nodes,
+            announcements=sanitized_anns,
+            transmissions=obs_txs,
+            resolved_max_parent_candidates=ttl_res.max_parent_candidates,
+            min_delay=float(ttl_res.min_delay),
+            max_delay=float(ttl_res.max_delay),
+            diagnostics=_build_ttl_diagnostics_schema(ttl_res.diagnostics),
+            candidate_observations=obs_observations,
+            candidate_edges=obs_cand_edges,
+            announcement_inferred_edges=ann_inferred,
+            selected_edge=obs_selected,
+        )
+
+    return ObserverTTLInferenceResponse(
+        inference_id=inference_id,
+        config=config,
+        scenarios=scenario_views,
+    )
+
+
+def _build_target_view(
+    *,
+    perspective: Perspective,
+    target_name: str,
+    target_edges_raw: set[tuple[int, int]],
+    cand_node_edges: set[tuple[int, int]],
+    metrics_dict: dict[str, Any],
+) -> EvaluatorTTLTargetView:
+    target_set = {(min(int(u), int(v)), max(int(u), int(v))) for u, v in target_edges_raw}
+    classifications: list[EvaluatorEdgeClassification] = []
+    if perspective == "evaluator_overlay":
+        for u, v in sorted(target_set | cand_node_edges):
+            in_target = (u, v) in target_set
+            in_cand = (u, v) in cand_node_edges
+            status = "tp" if (in_target and in_cand) else "fp" if in_cand else "fn"
+            classifications.append(EvaluatorEdgeClassification(u=u, v=v, status=status))
+    else:
+        for u, v in sorted(target_set):
+            classifications.append(EvaluatorEdgeClassification(u=u, v=v, status="truth"))
+
+    return EvaluatorTTLTargetView(
+        target=target_name,  # type: ignore[arg-type]
+        target_edges=sorted(target_set),
+        edge_classifications=classifications,
+        metrics=EvaluatorTTLTargetMetrics(
+            target=metrics_dict["target"],
+            true_positives=int(metrics_dict["true_positives"]),
+            false_positives=int(metrics_dict["false_positives"]),
+            false_negatives=int(metrics_dict["false_negatives"]),
+            precision=float(metrics_dict["precision"]),
+            recall=float(metrics_dict["recall"]),
+            f1_score=float(metrics_dict["f1_score"]),
+            jaccard=float(metrics_dict["jaccard"]),
+            inferred_edge_count=int(metrics_dict["inferred_edge_count"]),
+            target_edge_count=int(metrics_dict["target_edge_count"]),
+        ),
+    )
+
+
+def project_evaluator_ttl_inference(
+    *,
+    inference_id: str,
+    perspective: Perspective,
+    config: TTLInferenceCreateRequest,
+    graph: Any,
+    scenarios: dict[str, Any],
+    selected_edge: tuple[int, int] | None = None,
+) -> EvaluatorTTLInferenceResponse:
+    """Build Evaluator TTL inference payload with strictly separated dual targets."""
+    if perspective == "observer":
+        raise ValueError("Observer perspective cannot use Evaluator TTL projection")
+
+    scenario_views: dict[ScenarioCode, EvaluatorTTLScenarioView] = {}
+
+    for sc_name in ("B0", "B1", "B2", "B3"):
+        stored_sc = scenarios[sc_name]
+        wr = stored_sc.workload_result
+        ttl_res = stored_sc.ttl_result
+        id_map: dict[str, int] = {str(k): int(v) for k, v in wr.identity_to_node.items()}
+
+        node_to_vis: dict[int, str] = {}
+        tx_counts: dict[int, int] = {int(n): 0 for n in graph.nodes}
+        for ev in wr.observer_events:
+            vis = str(ev["sender"])
+            nid = id_map[vis]
+            node_to_vis[nid] = vis
+            tx_counts[nid] = tx_counts.get(nid, 0) + 1
+
+        # Map announcement by node ID cleanly without conflating restricted token IDs
+        node_to_ann: dict[int, dict[str, Any]] = {}
+        for ann in wr.announcements:
+            ident = str(ann["identity"])
+            if ident in id_map:
+                nid = id_map[ident]
+                node_to_ann[nid] = dict(ann)
+                if nid not in node_to_vis and sc_name in ("B0", "B1"):
+                    node_to_vis[nid] = ident
+
+        # Derive node visible_id fallback via identity_to_node inverse if silent leaf in B2/B3
+        if len(node_to_vis) < graph.number_of_nodes():
+            for ident, nid in id_map.items():
+                if nid not in node_to_vis:
+                    # Prefer flood sender identity over domain-separated announcement_id
+                    if ident not in {str(a.get("announcement_id")) for a in wr.announcements}:
+                        node_to_vis[nid] = ident
+
+        edge_obs_map = _supporting_observation_indices(ttl_res)
+        eval_observations = [
+            EvaluatorTTLCandidateObservation(
+                message_id=str(obs.message_id),
+                child_id=id_map[str(obs.child_identity)],
+                child_visible=str(obs.child_identity),
+                child_ttl=int(obs.child_ttl),
+                child_time=float(obs.child_time),
+                candidate_parent_ids=[id_map[str(p)] for p in obs.candidate_parents],
+                candidate_parents=[str(p) for p in obs.candidate_parents],
+                candidate_count=len(obs.candidate_parents),
+                true_first_arrival_parent=wr.first_arrival_parent.get(str(obs.message_id), {}).get(
+                    id_map[str(obs.child_identity)]
+                ),
+            )
+            for obs in ttl_res.candidate_observations
+        ]
+
+        eval_cand_edges: list[EvaluatorTTLCandidateEdge] = []
+        cand_node_edges: set[tuple[int, int]] = set()
+        cand_adj: dict[int, set[int]] = {int(n): set() for n in graph.nodes}
+        for a_vis, b_vis in sorted(ttl_res.candidate_edges):
+            ua = id_map[str(a_vis)]
+            vb = id_map[str(b_vis)]
+            if ua == vb:
+                continue
+            if ua < vb:
+                u, v, u_vis, v_vis = ua, vb, str(a_vis), str(b_vis)
+            else:
+                u, v, u_vis, v_vis = vb, ua, str(b_vis), str(a_vis)
+            pair_vis = (str(a_vis), str(b_vis))
+            cand_node_edges.add((u, v))
+            cand_adj.setdefault(u, set()).add(v)
+            cand_adj.setdefault(v, set()).add(u)
+            eval_cand_edges.append(
+                EvaluatorTTLCandidateEdge(
+                    u=u,
+                    v=v,
+                    u_visible=u_vis,
+                    v_visible=v_vis,
+                    support=int(ttl_res.candidate_edge_support.get(pair_vis, 0)),
+                    fractional_weight=float(
+                        ttl_res.candidate_edge_fractional_weight.get(pair_vis, 0.0)
+                    ),
+                    supporting_observation_indices=edge_obs_map.get(pair_vis, []),
+                )
+            )
+        eval_cand_edges.sort(key=lambda e: (e.u, e.v))
+
+        eval_nodes = []
+        for nid in sorted(int(n) for n in graph.nodes):
+            attrs = graph.nodes[nid]
+            vis_id = node_to_vis.get(nid, f"node-{nid}")
+            eval_nodes.append(
+                EvaluatorTTLNode(
+                    id=nid,
+                    x=float(attrs.get("x", 0.5)),
+                    y=float(attrs.get("y", 0.5)),
+                    degree=int(graph.degree(nid)),
+                    visible_id=vis_id,
+                    short_id=vis_id[:12] + ("..." if len(vis_id) > 12 else ""),
+                    tx_count=tx_counts.get(nid, 0),
+                    neighbours=sorted(int(nb) for nb in graph.neighbors(nid)),
+                    candidate_neighbours=sorted(cand_adj.get(nid, set())),
+                    announcement=node_to_ann.get(nid),
+                )
+            )
+
+        first_arrival_view = _build_target_view(
+            perspective=perspective,
+            target_name="first_arrival_forwarding_edges",
+            target_edges_raw=wr.first_arrival_tree_edges,
+            cand_node_edges=cand_node_edges,
+            metrics_dict=stored_sc.dual_eval.first_arrival_forwarding_metrics,
+        )
+        physical_view = _build_target_view(
+            perspective=perspective,
+            target_name="physical_graph_edges",
+            target_edges_raw=wr.ground_truth_edges,
+            cand_node_edges=cand_node_edges,
+            metrics_dict=stored_sc.dual_eval.physical_graph_metrics,
+        )
+
+        ann_m = stored_sc.announcement_metrics
+        eval_selected: tuple[int, int] | None = None
+        if selected_edge is not None:
+            pair = (min(int(selected_edge[0]), int(selected_edge[1])), max(int(selected_edge[0]), int(selected_edge[1])))
+            valid_union = (
+                set(first_arrival_view.target_edges)
+                | set(physical_view.target_edges)
+                | cand_node_edges
+            )
+            if pair in valid_union:
+                eval_selected = pair
+
+        scenario_views[sc_name] = EvaluatorTTLScenarioView(  # type: ignore[index]
+            scenario=sc_name,  # type: ignore[arg-type]
+            nodes=eval_nodes,
+            identity_to_node=id_map,
+            resolved_max_parent_candidates=ttl_res.max_parent_candidates,
+            min_delay=float(ttl_res.min_delay),
+            max_delay=float(ttl_res.max_delay),
+            diagnostics=_build_ttl_diagnostics_schema(ttl_res.diagnostics),
+            candidate_observations=eval_observations,
+            candidate_edges=eval_cand_edges,
+            first_arrival_target=first_arrival_view,
+            physical_target=physical_view,
+            announcement_only_metrics=EvaluatorAnnouncementMetrics(
+                true_positives=int(ann_m["true_positives"]),
+                false_positives=int(ann_m["false_positives"]),
+                false_negatives=int(ann_m["false_negatives"]),
+                precision=float(ann_m["precision"]),
+                recall=float(ann_m["recall"]),
+                f1_score=float(ann_m["f1_score"]),
+                jaccard=float(ann_m["jaccard"]),
+            ),
+            selected_edge=eval_selected,
+        )
+
+    return EvaluatorTTLInferenceResponse(
+        inference_id=inference_id,
+        perspective=perspective,
+        config=config,
+        scenarios=scenario_views,
     )

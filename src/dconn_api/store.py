@@ -8,20 +8,24 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import json
+import logging
 from threading import Lock
 from typing import Any
 import uuid
 
-from dashboard.services.data_loader import (
+from dconn_api.services.data_loader import (
     DEFAULT_RESULTS_DIR,
     CUSTOM_RUNS_SUBDIR,
+    discover_custom_runs,
     save_custom_experiment_run,
 )
-from dashboard.services.simulation_service import (
+from dconn_api.services.simulation_service import (
     LiveGraphSnapshot,
     run_custom_correlation_study,
     run_timing_tolerance_sweep,
 )
+
+logger = logging.getLogger("dconn_api.store")
 from dconn.experiments import (
     SCENARIOS,
     evaluate_multi_epoch_correlations,
@@ -33,8 +37,15 @@ from dconn.metrics import (
     calculate_delivery_ratio,
     calculate_graph_reconstruction_metrics,
     calculate_latency_statistics,
+    evaluate_ttl_candidate_topology,
 )
-from dconn.simulation import generate_simulation_secrets, simulate_privacy_scenario
+from dconn.observer import infer_edges_ttl_causality
+from dconn.simulation import (
+    generate_epoch_workload,
+    generate_simulation_secrets,
+    simulate_privacy_scenario,
+    simulate_workload_scenario,
+)
 from dconn.topology import generate_mesh_topology
 from dconn_api.schemas import (
     ComparisonCreateRequest,
@@ -42,6 +53,7 @@ from dconn_api.schemas import (
     CustomStudyJobResponse,
     IdentityInvestigationCreateRequest,
     SimulationCreateRequest,
+    TTLInferenceCreateRequest,
     TimingSweepCreateRequest,
 )
 
@@ -196,6 +208,24 @@ class StoredSweep:
     rows: list[dict[str, Any]]
 
 
+@dataclass
+class StoredTTLScenario:
+    scenario: str
+    workload_result: Any
+    ttl_result: Any
+    announcement_metrics: dict[str, Any]
+    dual_eval: Any
+
+
+@dataclass
+class StoredTTLInference:
+    inference_id: str
+    created_at: str
+    config: TTLInferenceCreateRequest
+    graph: Any
+    scenarios: dict[str, StoredTTLScenario]
+
+
 class BoundedLRU(OrderedDict):
     def __init__(self, maxsize: int = 128) -> None:
         super().__init__()
@@ -218,13 +248,15 @@ class BoundedLRU(OrderedDict):
 class ResearchWorkbenchStore:
     """In-memory bounded store for POST-created runs + isolated async custom study jobs."""
 
-    def __init__(self, max_entries: int = 128) -> None:
+    def __init__(self, max_entries: int = 128, max_jobs: int = 128) -> None:
         self._lock = Lock()
         self._simulations: BoundedLRU = BoundedLRU(maxsize=max_entries)
         self._comparisons: BoundedLRU = BoundedLRU(maxsize=max_entries)
         self._investigations: BoundedLRU = BoundedLRU(maxsize=max_entries)
         self._sweeps: BoundedLRU = BoundedLRU(maxsize=max_entries)
-        self._jobs: dict[str, CustomStudyJobResponse] = {}
+        self._ttl_inferences: BoundedLRU = BoundedLRU(maxsize=max_entries)
+        self._max_jobs = max(1, int(max_jobs))
+        self._jobs: OrderedDict[str, CustomStudyJobResponse] = OrderedDict()
         self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="dconn-study")
 
     def create_simulation(self, req: SimulationCreateRequest) -> tuple[StoredSimulation, bool]:
@@ -430,6 +462,114 @@ class ResearchWorkbenchStore:
         with self._lock:
             return self._sweeps.fetch(sweep_id)
 
+    def create_ttl_inference(
+        self,
+        req: TTLInferenceCreateRequest,
+    ) -> tuple[StoredTTLInference, bool]:
+        inf_id = _config_hash("ttl", req.model_dump())
+        with self._lock:
+            existing = self._ttl_inferences.fetch(inf_id)
+            if existing is not None:
+                return existing, True
+
+        graph = generate_mesh_topology(
+            node_count=req.node_count,
+            extra_edge_probability=req.extra_edge_probability,
+            seed=req.seed,
+        )
+        node_secrets = generate_simulation_secrets(graph, seed=req.seed)
+        schedule = generate_epoch_workload(
+            graph=graph,
+            num_messages=req.num_messages,
+            epoch=req.epoch,
+            ttl=req.ttl,
+            transmission_delay=req.transmission_delay,
+            timing_jitter=req.timing_jitter,
+            injection_jitter=req.timing_jitter,
+            workload_seed=req.workload_seed,
+            timing_seed=req.timing_seed,
+            stationary_schedule=True,
+        )
+
+        scenarios_out: dict[str, StoredTTLScenario] = {}
+        for sc_name, settings in SCENARIOS.items():
+            workload_result = simulate_workload_scenario(
+                graph=graph,
+                schedule=schedule,
+                epoch=req.epoch,
+                node_secrets=node_secrets,
+                dynamic_identity_enabled=bool(settings["dynamic_identity_enabled"]),
+                restricted_disclosure_enabled=bool(settings["restricted_disclosure_enabled"]),
+                transmission_delay=req.transmission_delay,
+                timing_jitter=req.timing_jitter,
+                timing_seed=req.timing_seed + req.epoch,
+            )
+            ttl_result = infer_edges_ttl_causality(
+                transmissions=workload_result.observer_events,
+                mode=req.mode,
+                max_parent_candidates=req.max_parent_candidates,
+                transmission_delay=req.transmission_delay,
+                timing_jitter=req.timing_jitter,
+                delay_padding=req.delay_padding,
+            )
+            ann_metrics = calculate_graph_reconstruction_metrics(
+                observer_result=workload_result.observer_result,
+                identity_to_node=workload_result.identity_to_node,
+                ground_truth_edges=workload_result.ground_truth_edges,
+            )
+            dual_eval = evaluate_ttl_candidate_topology(
+                candidate_edges=ttl_result.candidate_edges,
+                identity_to_node=workload_result.identity_to_node,
+                first_arrival_tree_edges=workload_result.first_arrival_tree_edges,
+                ground_truth_edges=workload_result.ground_truth_edges,
+            )
+            scenarios_out[sc_name] = StoredTTLScenario(
+                scenario=sc_name,
+                workload_result=workload_result,
+                ttl_result=ttl_result,
+                announcement_metrics=ann_metrics,
+                dual_eval=dual_eval,
+            )
+
+        rec = StoredTTLInference(
+            inference_id=inf_id,
+            created_at=_utc_iso(),
+            config=req,
+            graph=graph,
+            scenarios=scenarios_out,
+        )
+        with self._lock:
+            self._ttl_inferences.put(inf_id, rec)
+        return rec, False
+
+    def get_ttl_inference(self, inference_id: str) -> StoredTTLInference | None:
+        with self._lock:
+            return self._ttl_inferences.fetch(inference_id)
+
+    @staticmethod
+    def _sanitize_job_error(exc: Exception) -> str:
+        if isinstance(exc, ValueError):
+            return "Invalid custom study parameters encountered during execution."
+        if isinstance(exc, OSError):
+            return "Unable to store custom study results on server disk."
+        return "Custom study execution failed due to an internal server error."
+
+    def _prune_finished_jobs_locked(self, reserve_slots: int = 0) -> None:
+        """Evict oldest completed/failed jobs to respect _max_jobs; never evict active jobs."""
+        target = max(0, self._max_jobs - reserve_slots)
+        if len(self._jobs) <= target:
+            return
+        finished_keys = [
+            jid for jid, job in self._jobs.items() if job.state in ("completed", "failed")
+        ]
+        for jid in finished_keys:
+            if len(self._jobs) <= target:
+                break
+            del self._jobs[jid]
+
+    def list_custom_runs(self) -> list[dict[str, object]]:
+        return discover_custom_runs(results_dir=DEFAULT_RESULTS_DIR)
+
     def start_custom_study(self, req: CustomStudyCreateRequest) -> CustomStudyJobResponse:
         job_id = f"job_{uuid.uuid4().hex[:12]}"
         total_steps = len(req.timing_jitters) * len(req.node_counts) * len(req.seeds)
@@ -441,18 +581,24 @@ class ResearchWorkbenchStore:
             status_message="Queued custom simulation study",
         )
         with self._lock:
+            self._prune_finished_jobs_locked(reserve_slots=1)
             self._jobs[job_id] = job
+            snapshot = job.model_copy()
 
         def _worker() -> None:
             with self._lock:
-                self._jobs[job_id].state = "running"
-                self._jobs[job_id].status_message = "Starting multi-seed correlation suite"
+                cur = self._jobs.get(job_id)
+                if cur is not None:
+                    cur.state = "running"
+                    cur.status_message = "Starting multi-seed correlation suite"
 
             def _progress(completed: int, total: int, msg: str) -> None:
                 with self._lock:
-                    self._jobs[job_id].completed_steps = completed
-                    self._jobs[job_id].total_steps = total
-                    self._jobs[job_id].status_message = msg
+                    cur = self._jobs.get(job_id)
+                    if cur is not None:
+                        cur.completed_steps = completed
+                        cur.total_steps = total
+                        cur.status_message = msg
 
             try:
                 summary_df, transitions_df = run_custom_correlation_study(
@@ -472,18 +618,26 @@ class ResearchWorkbenchStore:
                     results_dir=DEFAULT_RESULTS_DIR,
                 )
                 with self._lock:
-                    self._jobs[job_id].state = "completed"
-                    self._jobs[job_id].completed_steps = total_steps
-                    self._jobs[job_id].status_message = "Completed and saved under custom_runs/"
-                    self._jobs[job_id].run_id = run_dir.name
+                    cur = self._jobs.get(job_id)
+                    if cur is not None:
+                        cur.state = "completed"
+                        cur.completed_steps = total_steps
+                        cur.status_message = "Completed and saved under custom_runs/"
+                        cur.run_id = run_dir.name
+                    self._prune_finished_jobs_locked()
             except Exception as exc:
+                logger.exception("Custom study job %s failed", job_id)
+                sanitized_msg = self._sanitize_job_error(exc)
                 with self._lock:
-                    self._jobs[job_id].state = "failed"
-                    self._jobs[job_id].status_message = "Failed"
-                    self._jobs[job_id].error = str(exc)
+                    cur = self._jobs.get(job_id)
+                    if cur is not None:
+                        cur.state = "failed"
+                        cur.status_message = "Failed"
+                        cur.error = sanitized_msg
+                    self._prune_finished_jobs_locked()
 
         self._executor.submit(_worker)
-        return job
+        return snapshot
 
     def get_job(self, job_id: str) -> CustomStudyJobResponse | None:
         with self._lock:
@@ -492,7 +646,7 @@ class ResearchWorkbenchStore:
 
     @staticmethod
     def resolve_custom_run_dir(run_id: str):
-        if not run_id or "/" in run_id or "\\" in run_id or ".." in run_id:
+        if not run_id or run_id.startswith(".") or "/" in run_id or "\\" in run_id or ".." in run_id:
             raise ValueError("Invalid custom run identifier")
         base = (DEFAULT_RESULTS_DIR / CUSTOM_RUNS_SUBDIR).resolve()
         candidate = (base / run_id).resolve()

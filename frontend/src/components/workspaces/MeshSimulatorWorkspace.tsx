@@ -40,7 +40,7 @@ export function MeshSimulatorWorkspace({
           alignItems: "center",
           justifyContent: "center",
           height: "100%",
-          color: "#b85c5c",
+          color: "var(--danger-text)",
           fontFamily: "var(--font-mono)",
         }}
       >
@@ -57,7 +57,7 @@ export function MeshSimulatorWorkspace({
           alignItems: "center",
           justifyContent: "center",
           height: "100%",
-          color: "#8a93a3",
+          color: "var(--text-muted)",
           fontFamily: "var(--font-mono)",
         }}
       >

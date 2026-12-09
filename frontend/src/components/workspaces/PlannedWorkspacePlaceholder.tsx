@@ -37,40 +37,42 @@ export function PlannedWorkspacePlaceholder({
         alignItems: "center",
         justifyContent: "center",
         height: "100%",
-        background: "#0e1014",
+        background: "var(--bg-app)",
         padding: 24,
       }}
     >
       <div
         style={{
           maxWidth: 540,
-          border: "1px solid #282e3a",
-          background: "#171b22",
+          border: "1px solid var(--border)",
+          background: "var(--bg-surface)",
+          boxShadow: "var(--shadow-sm)",
           padding: 18,
-          borderRadius: 2,
+          borderRadius: "var(--radius-md)",
         }}
       >
         <div
           className="mono"
-          style={{ fontSize: 10, color: "#c7934b", textTransform: "uppercase", marginBottom: 6 }}
+          style={{ fontSize: 10, color: "var(--warning-text)", textTransform: "uppercase", marginBottom: 6 }}
         >
           Scheduled for {info.stage} · Not implemented in Stage 2
         </div>
-        <div style={{ fontSize: 15, fontWeight: 600, color: "#d6dce6", marginBottom: 8 }}>
+        <div style={{ fontSize: 15, fontWeight: 600, color: "var(--text-primary)", marginBottom: 8 }}>
           {info.title}
         </div>
-        <p style={{ fontSize: 12, color: "#9aa3b2", lineHeight: 1.5, margin: "0 0 10px 0" }}>
+        <p style={{ fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.5, margin: "0 0 10px 0" }}>
           {info.summary}
         </p>
         <div
           className="mono"
           style={{
             fontSize: 11,
-            color: "#707989",
-            background: "#0e1014",
-            border: "1px solid #282e3a",
+            color: "var(--text-secondary)",
+            background: "var(--bg-subtle)",
+            border: "1px solid var(--border)",
             padding: "6px 8px",
             marginBottom: 14,
+            borderRadius: "var(--radius-xs)",
           }}
         >
           Backend contract ready: {info.endpoints}

@@ -1,6 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Download, FolderArchive, GitCompare, Play, RefreshCw, ShieldAlert } from "lucide-react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  FolderArchive,
+  GitCompare,
+  Play,
+  RefreshCw,
+  ShieldAlert,
+} from "lucide-react";
 import {
   fetchCustomStudyJob,
   fetchCustomStudyRun,
@@ -16,12 +27,16 @@ import type {
 } from "../../../types/api";
 import { downloadCsv, downloadJson } from "../../../utils/export";
 import { parseFloatList, parseIntList, validateCustomStudyConfig } from "../../../utils/validation";
+import {
+  STUDIO_CHART_COLORS,
+  formatCustomJobQueryError,
+  formatMetric4,
+  paginateRows,
+  resolveCustomJobRefetchInterval,
+} from "../../../utils/workspaceHelpers";
 import { GroupedBarChart } from "../../charts/ResearchCharts";
 
-function fmt4(v: number | null | undefined): string {
-  if (v === null || v === undefined || !Number.isFinite(v)) return "N/A";
-  return v.toFixed(4);
-}
+const MAX_GRID_STEPS = 60;
 
 export function CustomStudiesPane() {
   const queryClient = useQueryClient();
@@ -41,6 +56,8 @@ export function CustomStudiesPane() {
   const [detailTab, setDetailTab] = useState<"summary" | "transitions">("summary");
   const [scenarioFilter, setScenarioFilter] = useState<"ALL" | ScenarioCode>("ALL");
   const [seedFilter, setSeedFilter] = useState<string>("ALL");
+  const [transPage, setTransPage] = useState<number>(1);
+  const [transPageSize, setTransPageSize] = useState<number>(50);
 
   const parsedConfig = useMemo(() => {
     const node_counts = parseIntList(nodeCountsRaw);
@@ -66,9 +83,18 @@ export function CustomStudiesPane() {
           }
         : null;
     const schemaErrors = cfg ? validateCustomStudyConfig(cfg) : [];
+    const gridSteps =
+      cfg !== null ? cfg.node_counts.length * cfg.seeds.length * cfg.timing_jitters.length : 0;
+    const limitErrors: string[] = [];
+    if (cfg !== null && gridSteps > MAX_GRID_STEPS) {
+      limitErrors.push(
+        `Workload grid has ${gridSteps} points (max ${MAX_GRID_STEPS} allowed by API).`,
+      );
+    }
     return {
       cfg,
-      errors: [...parseErrors, ...schemaErrors],
+      gridSteps,
+      errors: [...parseErrors, ...schemaErrors, ...limitErrors],
     };
   }, [nodeCountsRaw, seedsRaw, jittersRaw, epochsRaw, ttl, delay, tolerance]);
 
@@ -94,12 +120,14 @@ export function CustomStudiesPane() {
   const jobQuery = useQuery<CustomStudyJobResponse>({
     queryKey: ["custom-study-job", activeJobId],
     enabled: Boolean(activeJobId),
+    retry: false,
     queryFn: () => fetchCustomStudyJob(activeJobId as string),
-    refetchInterval: (query) => {
-      const state = query.state.data?.state;
-      if (state === "completed" || state === "failed") return false;
-      return 350;
-    },
+    refetchInterval: (query) =>
+      resolveCustomJobRefetchInterval({
+        status: query.state.status,
+        error: query.state.error,
+        data: query.state.data,
+      }),
   });
 
   // Refresh saved runs and auto-select when job completes
@@ -128,7 +156,13 @@ export function CustomStudiesPane() {
 
   const handleSubmit = () => {
     if (!parsedConfig.cfg || parsedConfig.errors.length > 0) return;
+    setActiveJobId(null);
     startMutation.mutate(parsedConfig.cfg);
+  };
+
+  const handleDismissJobNotice = () => {
+    setActiveJobId(null);
+    startMutation.reset();
   };
 
   const runs = runsQuery.data ?? [];
@@ -149,6 +183,11 @@ export function CustomStudiesPane() {
     });
   }, [detail, scenarioFilter, seedFilter]);
 
+  const paginatedTransitions = useMemo(
+    () => paginateRows(filteredTransitions, transPage, transPageSize),
+    [filteredTransitions, transPage, transPageSize],
+  );
+
   // Build B0-B3 attack comparison bars (optionally side-by-side with Compare Run B)
   const chartItems = useMemo(() => {
     const scenarios: ScenarioCode[] = ["B0", "B1", "B2", "B3"];
@@ -162,24 +201,24 @@ export function CustomStudiesPane() {
     };
 
     return scenarios.map((sc) => {
-      const values = [
+      const values: { key: string; label: string; value: number | null; color: string }[] = [
         {
           key: "a_direct",
           label: compareDetail ? "A Direct" : "Direct ID",
           value: meanF1(sumA, sc, "direct"),
-          color: "#b85c5c",
+          color: STUDIO_CHART_COLORS.red,
         },
         {
           key: "a_exact",
           label: compareDetail ? "A Exact" : "Exact Traffic",
           value: meanF1(sumA, sc, "exact_traffic"),
-          color: "#5b82a6",
+          color: STUDIO_CHART_COLORS.blue,
         },
         {
           key: "a_approx",
           label: compareDetail ? "A Approx" : "Approx Traffic",
           value: meanF1(sumA, sc, "approximate_traffic"),
-          color: "#4a9a7e",
+          color: STUDIO_CHART_COLORS.teal,
         },
       ];
       if (compareDetail) {
@@ -188,13 +227,13 @@ export function CustomStudiesPane() {
             key: "b_exact",
             label: "B Exact",
             value: meanF1(sumB, sc, "exact_traffic"),
-            color: "#c7934b",
+            color: STUDIO_CHART_COLORS.amber,
           },
           {
             key: "b_approx",
             label: "B Approx",
             value: meanF1(sumB, sc, "approximate_traffic"),
-            color: "#8fa8c2",
+            color: STUDIO_CHART_COLORS.slate,
           },
         );
       }
@@ -229,110 +268,139 @@ export function CustomStudiesPane() {
   }, [detail, compareDetail, scenarioFilter]);
 
   const job = jobQuery.data;
-  const isJobActive = job?.state === "queued" || job?.state === "running";
+  const isJobActive =
+    Boolean(activeJobId) &&
+    !jobQuery.isError &&
+    (job?.state === "queued" || job?.state === "running");
   const pct =
     job && job.total_steps > 0 ? Math.round((job.completed_steps / job.total_steps) * 100) : 0;
 
+  const jobBadgeClass = jobQuery.isError
+    ? "failed"
+    : job?.state === "completed"
+      ? "done"
+      : job?.state === "failed"
+        ? "failed"
+        : isJobActive
+          ? "active"
+          : "wait";
+
   return (
     <div className="wb-exp-content">
-      {/* Custom Study Submission Strip */}
+      {/* Grouped Custom Study Submission Strip */}
       <div className="wb-exp-param-strip">
-        <div className="wb-exp-param-row">
-          <label className="wb-field">
-            <span>Nodes List</span>
-            <input
-              type="text"
-              className="wb-input mono"
-              style={{ width: 96 }}
-              value={nodeCountsRaw}
-              onChange={(e) => setNodeCountsRaw(e.target.value)}
-            />
-          </label>
-          <label className="wb-field">
-            <span>Seeds</span>
-            <input
-              type="text"
-              className="wb-input mono"
-              style={{ width: 88 }}
-              value={seedsRaw}
-              onChange={(e) => setSeedsRaw(e.target.value)}
-            />
-          </label>
-          <label className="wb-field">
-            <span>Jitters</span>
-            <input
-              type="text"
-              className="wb-input mono"
-              style={{ width: 88 }}
-              value={jittersRaw}
-              onChange={(e) => setJittersRaw(e.target.value)}
-            />
-          </label>
-          <label className="wb-field">
-            <span>Epochs</span>
-            <input
-              type="text"
-              className="wb-input mono"
-              style={{ width: 108 }}
-              value={epochsRaw}
-              onChange={(e) => setEpochsRaw(e.target.value)}
-            />
-          </label>
-          <label className="wb-field">
-            <span>TTL</span>
-            <input
-              type="number"
-              className="wb-input mono"
-              style={{ width: 54 }}
-              min={0}
-              max={1000}
-              value={ttl}
-              onChange={(e) => setTtl(Number(e.target.value))}
-            />
-          </label>
-          <label className="wb-field">
-            <span>Delay</span>
-            <input
-              type="number"
-              className="wb-input mono"
-              style={{ width: 58 }}
-              min={0}
-              step={0.1}
-              value={delay}
-              onChange={(e) => setDelay(Number(e.target.value))}
-            />
-          </label>
-          <label className="wb-field">
-            <span>Tol δ</span>
-            <input
-              type="number"
-              className="wb-input mono"
-              style={{ width: 58 }}
-              min={0}
-              step={0.05}
-              value={tolerance}
-              onChange={(e) => setTolerance(Number(e.target.value))}
-            />
-          </label>
+        <div className="wb-ttl-config-row">
+          <div className="wb-ttl-config-group">
+            <span className="wb-ttl-group-tag">Grid</span>
+            <label className="wb-field">
+              <span>Nodes</span>
+              <input
+                type="text"
+                className="wb-input mono"
+                style={{ width: 92 }}
+                value={nodeCountsRaw}
+                onChange={(e) => setNodeCountsRaw(e.target.value)}
+              />
+            </label>
+            <label className="wb-field">
+              <span>Seeds</span>
+              <input
+                type="text"
+                className="wb-input mono"
+                style={{ width: 82 }}
+                value={seedsRaw}
+                onChange={(e) => setSeedsRaw(e.target.value)}
+              />
+            </label>
+            <label className="wb-field">
+              <span>Jitters</span>
+              <input
+                type="text"
+                className="wb-input mono"
+                style={{ width: 82 }}
+                value={jittersRaw}
+                onChange={(e) => setJittersRaw(e.target.value)}
+              />
+            </label>
+            <span
+              className={`wb-pill mono ${parsedConfig.gridSteps > MAX_GRID_STEPS ? "is-warn-pill" : ""}`}
+              title="Total grid runs across node_counts x seeds x timing_jitters (Phase 5A API cap: 60)"
+            >
+              Grid {parsedConfig.gridSteps}/{MAX_GRID_STEPS}
+            </span>
+          </div>
 
-          <button
-            type="button"
-            className="wb-btn is-primary"
-            disabled={parsedConfig.errors.length > 0 || startMutation.isPending || isJobActive}
-            onClick={handleSubmit}
-          >
-            <Play size={11} />
-            <span>{isJobActive ? "Executing..." : "Run Custom Study"}</span>
-          </button>
+          <div className="wb-ttl-config-group">
+            <span className="wb-ttl-group-tag">Protocol</span>
+            <label className="wb-field">
+              <span>Epochs</span>
+              <input
+                type="text"
+                className="wb-input mono"
+                style={{ width: 102 }}
+                value={epochsRaw}
+                onChange={(e) => setEpochsRaw(e.target.value)}
+              />
+            </label>
+            <label className="wb-field">
+              <span>TTL</span>
+              <input
+                type="number"
+                className="wb-input mono"
+                style={{ width: 52 }}
+                min={0}
+                max={1000}
+                value={ttl}
+                onChange={(e) => setTtl(Number(e.target.value))}
+              />
+            </label>
+            <label className="wb-field">
+              <span>Delay</span>
+              <input
+                type="number"
+                className="wb-input mono"
+                style={{ width: 56 }}
+                min={0}
+                step={0.1}
+                value={delay}
+                onChange={(e) => setDelay(Number(e.target.value))}
+              />
+            </label>
+            <label className="wb-field">
+              <span>Tol δ</span>
+              <input
+                type="number"
+                className="wb-input mono"
+                style={{ width: 56 }}
+                min={0}
+                step={0.05}
+                value={tolerance}
+                onChange={(e) => setTolerance(Number(e.target.value))}
+              />
+            </label>
+          </div>
 
-          <button
-            type="button"
-            className="wb-btn"
-            onClick={() => void runsQuery.refetch()}
-            title="Refresh saved runs under results/processed/custom_runs/"
-          >
-            <RefreshCw size={11} />
-          </button>
+          <div className="wb-ttl-config-actions">
+            <button
+              type="button"
+              className="wb-btn is-primary"
+              disabled={parsedConfig.errors.length > 0 || startMutation.isPending || isJobActive}
+              onClick={handleSubmit}
+            >
+              <Play size={11} aria-hidden="true" />
+              <span>{isJobActive ? "Executing..." : "Run Custom Study"}</span>
+            </button>
+
+            <button
+              type="button"
+              className="wb-btn"
+              onClick={() => void runsQuery.refetch()}
+              aria-label="Refresh saved custom runs"
+              title="Refresh saved runs under results/processed/custom_runs/"
+            >
+              <RefreshCw size={11} aria-hidden="true" />
+            </button>
+          </div>
         </div>
 
         {parsedConfig.errors.length > 0 ? (
@@ -347,25 +415,59 @@ export function CustomStudiesPane() {
         ) : null}
       </div>
 
-      {/* MATLAB-style Execution Progress & Provenance Strip */}
+      {/* Execution Progress & Provenance Strip */}
       <div className="wb-exp-status-bar mono">
         <div className="wb-exp-status-left">
           <span className="wb-pill">
-            <FolderArchive size={10} style={{ marginRight: 4, verticalAlign: "middle" }} />
+            <FolderArchive size={10} style={{ marginRight: 4, verticalAlign: "middle" }} aria-hidden="true" />
             Isolated: results/processed/custom_runs/
           </span>
-          {job ? (
-            <div className="wb-job-progress">
-              <span className={`wb-state-badge ${job.state === "completed" ? "active" : ""}`}>
+          {jobQuery.isError ? (
+            <div className="wb-job-progress" aria-live="polite" role="alert">
+              <span className="wb-state-badge failed">UNAVAILABLE</span>
+              <span className="wb-job-error-text">
+                <AlertCircle size={11} aria-hidden="true" />{" "}
+                {formatCustomJobQueryError(jobQuery.error)}
+              </span>
+              <button
+                type="button"
+                className="wb-btn"
+                onClick={handleDismissJobNotice}
+              >
+                Dismiss
+              </button>
+            </div>
+          ) : job ? (
+            <div className="wb-job-progress" aria-live="polite">
+              <span className={`wb-state-badge ${jobBadgeClass}`}>
                 {job.state.toUpperCase()}
               </span>
-              <div className="wb-progress-track">
+              <div
+                className="wb-progress-track"
+                role="progressbar"
+                aria-valuenow={pct}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
                 <div className="wb-progress-fill" style={{ width: `${pct}%` }} />
               </div>
               <span>
                 {job.completed_steps}/{job.total_steps} steps ({pct}%) · {job.status_message}
               </span>
-              {job.error ? <span style={{ color: "#e08787" }}>{job.error}</span> : null}
+              {job.error ? (
+                <span className="wb-job-error-text" role="alert">
+                  <AlertCircle size={11} aria-hidden="true" /> {job.error}
+                </span>
+              ) : null}
+              {!isJobActive ? (
+                <button
+                  type="button"
+                  className="wb-btn"
+                  onClick={handleDismissJobNotice}
+                >
+                  Dismiss
+                </button>
+              ) : null}
             </div>
           ) : (
             <span>Saved custom runs: {runs.length} (Canonical CSVs never modified)</span>
@@ -373,7 +475,7 @@ export function CustomStudiesPane() {
         </div>
         <div className="wb-exp-status-right">
           <span className="wb-prov-badge is-eval">
-            <ShieldAlert size={11} /> Custom Study Archive (Evaluator Ground Truth)
+            <ShieldAlert size={11} aria-hidden="true" /> Custom Study Archive (Evaluator Ground Truth)
           </span>
         </div>
       </div>
@@ -386,7 +488,10 @@ export function CustomStudiesPane() {
             <select
               className="wb-select"
               value={selectedRunId ?? ""}
-              onChange={(e) => setSelectedRunId(e.target.value || null)}
+              onChange={(e) => {
+                setSelectedRunId(e.target.value || null);
+                setTransPage(1);
+              }}
             >
               {runs.length === 0 ? (
                 <option value="">No custom runs saved yet</option>
@@ -401,7 +506,7 @@ export function CustomStudiesPane() {
           </label>
 
           <label className="wb-field">
-            <GitCompare size={11} />
+            <GitCompare size={11} aria-hidden="true" />
             <span>Compare With</span>
             <select
               className="wb-select"
@@ -419,7 +524,7 @@ export function CustomStudiesPane() {
             </select>
           </label>
 
-          <div className="wb-pill-toggle-group">
+          <div className="wb-pill-toggle-group" role="group" aria-label="Run table granularity">
             <button
               type="button"
               className={`wb-btn ${detailTab === "summary" ? "is-active" : ""}`}
@@ -430,7 +535,10 @@ export function CustomStudiesPane() {
             <button
               type="button"
               className={`wb-btn ${detailTab === "transitions" ? "is-active" : ""}`}
-              onClick={() => setDetailTab("transitions")}
+              onClick={() => {
+                setDetailTab("transitions");
+                setTransPage(1);
+              }}
             >
               Per-Transition Rows
             </button>
@@ -441,7 +549,10 @@ export function CustomStudiesPane() {
             <select
               className="wb-select"
               value={scenarioFilter}
-              onChange={(e) => setScenarioFilter(e.target.value as "ALL" | ScenarioCode)}
+              onChange={(e) => {
+                setScenarioFilter(e.target.value as "ALL" | ScenarioCode);
+                setTransPage(1);
+              }}
             >
               <option value="ALL">All</option>
               <option value="B0">B0</option>
@@ -457,7 +568,10 @@ export function CustomStudiesPane() {
               <select
                 className="wb-select"
                 value={seedFilter}
-                onChange={(e) => setSeedFilter(e.target.value)}
+                onChange={(e) => {
+                  setSeedFilter(e.target.value);
+                  setTransPage(1);
+                }}
               >
                 <option value="ALL">All</option>
                 {detail.metadata.seeds.map((s) => (
@@ -483,7 +597,7 @@ export function CustomStudiesPane() {
               )
             }
           >
-            <Download size={11} />
+            <Download size={11} aria-hidden="true" />
             <span>Export CSV</span>
           </button>
           <button
@@ -494,15 +608,23 @@ export function CustomStudiesPane() {
               detail && downloadJson(`${detail.metadata.run_id}.json`, detail)
             }
           >
-            <Download size={11} />
+            <Download size={11} aria-hidden="true" />
             <span>JSON</span>
           </button>
         </div>
 
-        {detail ? (
+        {activeRunDetailQuery.error ? (
+          <div className="wb-state-banner is-error" role="alert">
+            Failed to load custom run {selectedRunId}: {(activeRunDetailQuery.error as Error).message}
+          </div>
+        ) : activeRunDetailQuery.isLoading ? (
+          <div className="wb-state-banner" role="status">
+            Loading custom study detail for {selectedRunId}...
+          </div>
+        ) : detail ? (
           <>
             <div className="wb-custom-meta mono">
-              <CheckCircle2 size={12} style={{ color: "#4a9a7e" }} />
+              <CheckCircle2 size={12} className="wb-icon-teal" aria-hidden="true" />
               <span>
                 Run <strong>{detail.metadata.run_id}</strong> · Created{" "}
                 {detail.metadata.created_utc} · Epochs [{detail.metadata.epochs.join(", ")}] · TTL{" "}
@@ -523,7 +645,7 @@ export function CustomStudiesPane() {
                       </th>
                     </tr>
                     <tr>
-                      <th>Scenario</th>
+                      <th className="wb-sticky-col">Scenario</th>
                       <th>Nodes</th>
                       <th>Jitter</th>
                       <th>Attack</th>
@@ -535,14 +657,14 @@ export function CustomStudiesPane() {
                   <tbody>
                     {comparisonDiffRows.map((row, i) => (
                       <tr key={i}>
-                        <td className="mono">
+                        <td className="mono wb-sticky-col">
                           <strong>{row.scenario}</strong>
                         </td>
                         <td className="mono num">{row.node_count}</td>
                         <td className="mono num">{row.timing_jitter}</td>
                         <td className="mono">{row.attack}</td>
-                        <td className="mono num">{fmt4(row.f1_a)}</td>
-                        <td className="mono num">{fmt4(row.f1_b)}</td>
+                        <td className="mono num">{formatMetric4(row.f1_a)}</td>
+                        <td className="mono num">{formatMetric4(row.f1_b)}</td>
                         <td className="mono num">
                           {row.delta === null
                             ? "No match in B"
@@ -566,7 +688,7 @@ export function CustomStudiesPane() {
                       </th>
                     </tr>
                     <tr>
-                      <th>Scenario</th>
+                      <th className="wb-sticky-col">Scenario</th>
                       <th>Nodes</th>
                       <th>Jitter</th>
                       <th>Attack</th>
@@ -580,27 +702,35 @@ export function CustomStudiesPane() {
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredSummary.map((r, i) => (
-                      <tr key={i}>
-                        <td className="mono">
-                          <strong>{r.scenario}</strong>
+                    {filteredSummary.length === 0 ? (
+                      <tr>
+                        <td colSpan={11} className="mono wb-empty-table-cell">
+                          No summary rows match scenario {scenarioFilter}.
                         </td>
-                        <td className="mono num">{r.node_count}</td>
-                        <td className="mono num">{r.timing_jitter}</td>
-                        <td className="mono">{r.attack}</td>
-                        <td className="mono num">{fmt4(r.precision_mean)}</td>
-                        <td className="mono num">{fmt4(r.precision_std)}</td>
-                        <td className="mono num">{fmt4(r.recall_mean)}</td>
-                        <td className="mono num">{fmt4(r.recall_std)}</td>
-                        <td
-                          className={`mono num ${r.f1_mean > 0.5 ? "is-leak-high" : "is-leak-low"}`}
-                        >
-                          {fmt4(r.f1_mean)}
-                        </td>
-                        <td className="mono num">{fmt4(r.f1_std)}</td>
-                        <td className="mono num">{r.seed_count}</td>
                       </tr>
-                    ))}
+                    ) : (
+                      filteredSummary.map((r, i) => (
+                        <tr key={i}>
+                          <td className="mono wb-sticky-col">
+                            <strong>{r.scenario}</strong>
+                          </td>
+                          <td className="mono num">{r.node_count}</td>
+                          <td className="mono num">{r.timing_jitter}</td>
+                          <td className="mono">{r.attack}</td>
+                          <td className="mono num">{formatMetric4(r.precision_mean)}</td>
+                          <td className="mono num">{formatMetric4(r.precision_std)}</td>
+                          <td className="mono num">{formatMetric4(r.recall_mean)}</td>
+                          <td className="mono num">{formatMetric4(r.recall_std)}</td>
+                          <td
+                            className={`mono num ${r.f1_mean > 0.5 ? "is-leak-high" : "is-leak-low"}`}
+                          >
+                            {formatMetric4(r.f1_mean)}
+                          </td>
+                          <td className="mono num">{formatMetric4(r.f1_std)}</td>
+                          <td className="mono num">{r.seed_count}</td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               ) : (
@@ -613,7 +743,7 @@ export function CustomStudiesPane() {
                       </th>
                     </tr>
                     <tr>
-                      <th>Scenario</th>
+                      <th className="wb-sticky-col">Scenario</th>
                       <th>Nodes</th>
                       <th>Seed</th>
                       <th>Jitter</th>
@@ -626,26 +756,85 @@ export function CustomStudiesPane() {
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredTransitions.slice(0, 300).map((r, i) => (
-                      <tr key={i}>
-                        <td className="mono">
-                          <strong>{r.scenario}</strong>
+                    {paginatedTransitions.pageRows.length === 0 ? (
+                      <tr>
+                        <td colSpan={10} className="mono wb-empty-table-cell">
+                          No transition rows match the selected filters.
                         </td>
-                        <td className="mono num">{r.node_count}</td>
-                        <td className="mono num">{r.seed}</td>
-                        <td className="mono num">{r.timing_jitter}</td>
-                        <td className="mono num">{r.previous_epoch}</td>
-                        <td className="mono num">{r.current_epoch}</td>
-                        <td className="mono">{r.attack}</td>
-                        <td className="mono num">{fmt4(r.precision)}</td>
-                        <td className="mono num">{fmt4(r.recall)}</td>
-                        <td className="mono num">{fmt4(r.f1_score)}</td>
                       </tr>
-                    ))}
+                    ) : (
+                      paginatedTransitions.pageRows.map((r, i) => (
+                        <tr key={i}>
+                          <td className="mono wb-sticky-col">
+                            <strong>{r.scenario}</strong>
+                          </td>
+                          <td className="mono num">{r.node_count}</td>
+                          <td className="mono num">{r.seed}</td>
+                          <td className="mono num">{r.timing_jitter}</td>
+                          <td className="mono num">{r.previous_epoch}</td>
+                          <td className="mono num">{r.current_epoch}</td>
+                          <td className="mono">{r.attack}</td>
+                          <td className="mono num">{formatMetric4(r.precision)}</td>
+                          <td className="mono num">{formatMetric4(r.recall)}</td>
+                          <td className="mono num">{formatMetric4(r.f1_score)}</td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               )}
             </div>
+
+            {detailTab === "transitions" && paginatedTransitions.totalRows > 0 ? (
+              <div className="wb-pagination-bar mono" role="navigation" aria-label="Custom transitions pagination">
+                <span className="wb-pagination-info">
+                  Rows {paginatedTransitions.startRowDisplay}–{paginatedTransitions.endRowDisplay} of{" "}
+                  {paginatedTransitions.totalRows} transitions
+                </span>
+                <div className="wb-pagination-controls">
+                  <label className="wb-field">
+                    <span>Per page</span>
+                    <select
+                      className="wb-select"
+                      value={transPageSize}
+                      onChange={(e) => {
+                        setTransPageSize(Number(e.target.value));
+                        setTransPage(1);
+                      }}
+                    >
+                      <option value={25}>25</option>
+                      <option value={50}>50</option>
+                      <option value={100}>100</option>
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    className="wb-btn"
+                    disabled={paginatedTransitions.safePage <= 1}
+                    onClick={() => setTransPage((p) => Math.max(1, p - 1))}
+                    aria-label="Previous transition page"
+                  >
+                    <ChevronLeft size={12} aria-hidden="true" />
+                    <span>Prev</span>
+                  </button>
+                  <span className="wb-pill">
+                    Page {paginatedTransitions.safePage} / {paginatedTransitions.totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    className="wb-btn"
+                    disabled={paginatedTransitions.safePage >= paginatedTransitions.totalPages}
+                    onClick={() =>
+                      setTransPage((p) => Math.min(paginatedTransitions.totalPages, p + 1))
+                    }
+                    aria-label="Next transition page"
+                  >
+                    <span>Next</span>
+                    <ChevronRight size={12} aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            ) : null}
 
             <div className="wb-exp-charts-grid">
               <GroupedBarChart

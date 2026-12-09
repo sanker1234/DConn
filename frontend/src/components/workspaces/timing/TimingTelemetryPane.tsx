@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Clock, Download, Eye, Play, Search, ShieldAlert } from "lucide-react";
+import { ChevronLeft, ChevronRight, Clock, Download, Eye, Play, Search, ShieldAlert } from "lucide-react";
 import {
   createIdentityInvestigation,
   createSimulation,
@@ -16,34 +16,13 @@ import type {
 import { SCENARIO_LABELS } from "../../../types/api";
 import { downloadCsv, downloadJson } from "../../../utils/export";
 import { parseIntList, validateInvestigationConfig } from "../../../utils/validation";
+import {
+  STUDIO_CHART_COLORS,
+  buildNumericHistogram,
+  formatMetric4,
+  paginateRows,
+} from "../../../utils/workspaceHelpers";
 import { GroupedBarChart } from "../../charts/ResearchCharts";
-
-function buildHistogram(
-  values: number[],
-  bucketCount = 6,
-): { label: string; count: number }[] {
-  if (values.length === 0) return [];
-  const minVal = Math.min(...values);
-  const maxVal = Math.max(...values);
-  if (Math.abs(maxVal - minVal) < 1e-9) {
-    return [{ label: minVal.toFixed(2), count: values.length }];
-  }
-  const step = (maxVal - minVal) / bucketCount;
-  const bins = Array.from({ length: bucketCount }, (_, i) => ({
-    lo: minVal + i * step,
-    hi: minVal + (i + 1) * step,
-    count: 0,
-  }));
-  for (const v of values) {
-    const rawIdx = Math.floor((v - minVal) / step);
-    const idx = Math.min(bucketCount - 1, Math.max(0, rawIdx));
-    bins[idx].count += 1;
-  }
-  return bins.map((b) => ({
-    label: `${b.lo.toFixed(2)}..${b.hi.toFixed(2)}`,
-    count: b.count,
-  }));
-}
 
 export function TimingTelemetryPane() {
   const perspective = useWorkbenchStore((s) => s.perspective);
@@ -54,6 +33,8 @@ export function TimingTelemetryPane() {
   const [draft, setDraft] = useState<IdentityInvestigationConfig>(storedCfg);
   const [epochsRaw, setEpochsRaw] = useState(storedCfg.epochs.join(", "));
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
 
   const isObserver = perspective === "observer";
   const parsedEpochs = useMemo(() => parseIntList(epochsRaw), [epochsRaw]);
@@ -109,6 +90,7 @@ export function TimingTelemetryPane() {
 
   const applyConfig = () => {
     if (errors.length > 0 || !parsedEpochs) return;
+    setPage(1);
     setStoredCfg({ ...draft, epochs: parsedEpochs });
   };
 
@@ -151,18 +133,18 @@ export function TimingTelemetryPane() {
   }, [inv]);
 
   const txHistItems = useMemo(() => {
-    const bins = buildHistogram(txTimestamps, 6);
+    const bins = buildNumericHistogram(txTimestamps, 6);
     return bins.map((b) => ({
       label: b.label,
-      values: [{ key: "tx_cnt", label: "TX Events", value: b.count, color: "#5b82a6" }],
+      values: [{ key: "tx_cnt", label: "TX Events", value: b.count, color: STUDIO_CHART_COLORS.blue }],
     }));
   }, [txTimestamps]);
 
   const intHistItems = useMemo(() => {
-    const bins = buildHistogram(intervals, 6);
+    const bins = buildNumericHistogram(intervals, 6);
     return bins.map((b) => ({
       label: b.label,
-      values: [{ key: "int_cnt", label: "Intervals (Δt)", value: b.count, color: "#4a9a7e" }],
+      values: [{ key: "int_cnt", label: "Intervals (Δt)", value: b.count, color: STUDIO_CHART_COLORS.teal }],
     }));
   }, [intervals]);
 
@@ -171,10 +153,10 @@ export function TimingTelemetryPane() {
     const latencies = evalSim.nodes
       .filter((n) => n.id !== 0 && n.delivery_time !== null)
       .map((n) => n.delivery_time as number);
-    const bins = buildHistogram(latencies, 6);
+    const bins = buildNumericHistogram(latencies, 6);
     return bins.map((b) => ({
       label: b.label,
-      values: [{ key: "deliv_cnt", label: "Delivered Nodes", value: b.count, color: "#c7934b" }],
+      values: [{ key: "deliv_cnt", label: "Delivered Nodes", value: b.count, color: STUDIO_CHART_COLORS.amber }],
     }));
   }, [evalSim]);
 
@@ -186,160 +168,220 @@ export function TimingTelemetryPane() {
     );
   }, [signatureRows, search]);
 
+  const pagination = useMemo(
+    () => paginateRows(filteredRows, page, pageSize),
+    [filteredRows, page, pageSize],
+  );
+
+  const nonZeroIntervals = useMemo(
+    () => intervals.filter((v) => Math.abs(v) > 1e-9).length,
+    [intervals],
+  );
+
+  const isLoading = createInvQuery.isLoading || invQuery.isLoading || (!isObserver && evalSimQuery.isLoading);
+  const queryError = (createInvQuery.error ?? invQuery.error ?? (!isObserver ? createSimQuery.error ?? evalSimQuery.error : null)) as Error | null;
+
   return (
     <div className="wb-exp-content">
-      {/* Parameter Strip */}
+      {/* Grouped Parameter Strip */}
       <div className="wb-exp-param-strip">
-        <div className="wb-exp-param-row">
-          <label className="wb-field">
-            <span>Scenario</span>
-            <select
-              className="wb-select"
-              value={draft.scenario}
-              onChange={(e) => setDraft({ ...draft, scenario: e.target.value as ScenarioCode })}
+        <div className="wb-ttl-config-row">
+          <div className="wb-ttl-config-group">
+            <span className="wb-ttl-group-tag">Topology</span>
+            <label className="wb-field">
+              <span>Scenario</span>
+              <select
+                className="wb-select"
+                value={draft.scenario}
+                onChange={(e) => setDraft({ ...draft, scenario: e.target.value as ScenarioCode })}
+              >
+                {SCENARIO_CODES.map((sc) => (
+                  <option key={sc} value={sc}>
+                    {sc} · {SCENARIO_LABELS[sc].name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="wb-field">
+              <span>Nodes</span>
+              <input
+                type="number"
+                className="wb-input mono"
+                style={{ width: 56 }}
+                min={2}
+                max={500}
+                value={draft.node_count}
+                onChange={(e) => setDraft({ ...draft, node_count: Number(e.target.value) })}
+              />
+            </label>
+            <label className="wb-field">
+              <span>Seed</span>
+              <input
+                type="number"
+                className="wb-input mono"
+                style={{ width: 56 }}
+                value={draft.seed}
+                onChange={(e) => setDraft({ ...draft, seed: Number(e.target.value) })}
+              />
+            </label>
+          </div>
+
+          <div className="wb-ttl-config-group">
+            <span className="wb-ttl-group-tag">Timing</span>
+            <label className="wb-field">
+              <span>Epochs</span>
+              <input
+                type="text"
+                className="wb-input mono"
+                style={{ width: 100 }}
+                value={epochsRaw}
+                onChange={(e) => setEpochsRaw(e.target.value)}
+              />
+            </label>
+            <label className="wb-field">
+              <span>Delay</span>
+              <input
+                type="number"
+                className="wb-input mono"
+                style={{ width: 56 }}
+                min={0}
+                step={0.1}
+                value={draft.transmission_delay}
+                onChange={(e) => setDraft({ ...draft, transmission_delay: Number(e.target.value) })}
+              />
+            </label>
+            <label className="wb-field">
+              <span>Jitter</span>
+              <input
+                type="number"
+                className="wb-input mono"
+                style={{ width: 56 }}
+                min={0}
+                step={0.05}
+                value={draft.timing_jitter}
+                onChange={(e) => setDraft({ ...draft, timing_jitter: Number(e.target.value) })}
+              />
+            </label>
+          </div>
+
+          <div className="wb-ttl-config-actions">
+            <button
+              type="button"
+              className="wb-btn is-primary"
+              disabled={errors.length > 0 || isLoading}
+              onClick={applyConfig}
             >
-              {SCENARIO_CODES.map((sc) => (
-                <option key={sc} value={sc}>
-                  {sc} · {SCENARIO_LABELS[sc].name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="wb-field">
-            <span>Nodes</span>
-            <input
-              type="number"
-              className="wb-input mono"
-              style={{ width: 60 }}
-              min={2}
-              max={500}
-              value={draft.node_count}
-              onChange={(e) => setDraft({ ...draft, node_count: Number(e.target.value) })}
-            />
-          </label>
-          <label className="wb-field">
-            <span>Seed</span>
-            <input
-              type="number"
-              className="wb-input mono"
-              style={{ width: 60 }}
-              value={draft.seed}
-              onChange={(e) => setDraft({ ...draft, seed: Number(e.target.value) })}
-            />
-          </label>
-          <label className="wb-field">
-            <span>Epochs</span>
-            <input
-              type="text"
-              className="wb-input mono"
-              style={{ width: 108 }}
-              value={epochsRaw}
-              onChange={(e) => setEpochsRaw(e.target.value)}
-            />
-          </label>
-          <label className="wb-field">
-            <span>Delay</span>
-            <input
-              type="number"
-              className="wb-input mono"
-              style={{ width: 58 }}
-              min={0}
-              step={0.1}
-              value={draft.transmission_delay}
-              onChange={(e) => setDraft({ ...draft, transmission_delay: Number(e.target.value) })}
-            />
-          </label>
-          <label className="wb-field">
-            <span>Jitter</span>
-            <input
-              type="number"
-              className="wb-input mono"
-              style={{ width: 58 }}
-              min={0}
-              step={0.05}
-              value={draft.timing_jitter}
-              onChange={(e) => setDraft({ ...draft, timing_jitter: Number(e.target.value) })}
-            />
-          </label>
-          <button
-            type="button"
-            className="wb-btn is-primary"
-            disabled={errors.length > 0 || invQuery.isLoading}
-            onClick={applyConfig}
-          >
-            <Play size={11} />
-            <span>Analyze Timing</span>
-          </button>
-          <button
-            type="button"
-            className="wb-btn"
-            disabled={filteredRows.length === 0}
-            onClick={() =>
-              downloadCsv(
-                `dconn_timing_signatures_${storedCfg.scenario}_n${storedCfg.node_count}.csv`,
-                filteredRows.map((r) => ({
-                  epoch: r.epoch,
-                  visible_id: r.visible_id,
-                  tx_count: r.tx_count,
-                  ttl_sequence: r.ttl_sequence.join(";"),
-                  timestamps: r.timestamps.join(";"),
-                  intervals: r.intervals.join(";"),
-                })),
-              )
-            }
-          >
-            <Download size={11} />
-            <span>CSV</span>
-          </button>
-          <button
-            type="button"
-            className="wb-btn"
-            disabled={!inv}
-            onClick={() => inv && downloadJson("dconn_timing_investigation.json", inv)}
-          >
-            <Download size={11} />
-            <span>JSON</span>
-          </button>
+              <Play size={11} aria-hidden="true" />
+              <span>{isLoading ? "Running..." : "Analyze Timing"}</span>
+            </button>
+            <button
+              type="button"
+              className="wb-btn"
+              disabled={filteredRows.length === 0}
+              onClick={() =>
+                downloadCsv(
+                  `dconn_timing_signatures_${storedCfg.scenario}_n${storedCfg.node_count}.csv`,
+                  filteredRows.map((r) => ({
+                    epoch: r.epoch,
+                    visible_id: r.visible_id,
+                    tx_count: r.tx_count,
+                    ttl_sequence: r.ttl_sequence.join(";"),
+                    timestamps: r.timestamps.join(";"),
+                    intervals: r.intervals.join(";"),
+                  })),
+                )
+              }
+            >
+              <Download size={11} aria-hidden="true" />
+              <span>CSV</span>
+            </button>
+            <button
+              type="button"
+              className="wb-btn"
+              disabled={!inv}
+              onClick={() => inv && downloadJson("dconn_timing_investigation.json", inv)}
+            >
+              <Download size={11} aria-hidden="true" />
+              <span>JSON</span>
+            </button>
+          </div>
         </div>
         {errors.length > 0 ? (
-          <div className="wb-inline-error mono">{errors.join(" · ")}</div>
+          <div className="wb-inline-error mono" role="alert">
+            {errors.join(" · ")}
+          </div>
         ) : null}
       </div>
 
-      {/* Explicit 4-Concept Timing Distinction Strip */}
+      {/* Explicit Timing Concept Distinction Strip */}
       <div className="wb-exp-status-bar mono">
-        <div className="wb-exp-status-left" style={{ gap: 12 }}>
+        <div className="wb-exp-status-left" style={{ gap: 10 }}>
           <span>
-            <Clock size={11} style={{ marginRight: 4, verticalAlign: "middle" }} />
+            <Clock size={11} style={{ marginRight: 4, verticalAlign: "middle" }} aria-hidden="true" />
             <strong>SimPy Time:</strong> Abstract discrete-event units (NOT physical BLE timing)
           </span>
           <span>
             <strong>Base Delay:</strong> {storedCfg.transmission_delay}
           </span>
           <span>
-            <strong>Configured Jitter:</strong> ±{storedCfg.timing_jitter}
+            <strong>Jitter:</strong> ±{storedCfg.timing_jitter}
           </span>
           <span>
-            <strong>Recorded Events:</strong> {txTimestamps.length}
-          </span>
-          <span>
-            <strong>UI Replay Speed:</strong> {replaySpeed}x (visual only)
+            <strong>UI Speed:</strong> {replaySpeed}x (playback only)
           </span>
         </div>
         <div className="wb-exp-status-right">
           {isObserver ? (
             <span className="wb-prov-badge is-obs">
-              <Eye size={11} /> Observer Timestamps & Intervals Only
+              <Eye size={11} aria-hidden="true" /> Observer Timestamps & Intervals Only
             </span>
           ) : (
             <span className="wb-prov-badge is-eval">
-              <ShieldAlert size={11} /> Evaluator Latency Included
+              <ShieldAlert size={11} aria-hidden="true" /> Evaluator Latency Included
             </span>
           )}
         </div>
       </div>
 
       <div className="wb-exp-scroll">
+        {queryError ? (
+          <div className="wb-state-banner is-error" role="alert">
+            Timing telemetry request failed: {queryError.message}
+          </div>
+        ) : isLoading ? (
+          <div className="wb-state-banner" role="status">
+            Running discrete-event timing telemetry simulation...
+          </div>
+        ) : null}
+
+        {/* Telemetry Summary KPI Tiles */}
+        <div className="wb-id-collision-kpis">
+          <div className="wb-id-kpi-tile">
+            <span className="wb-id-kpi-label">Observed TX Events</span>
+            <span className="wb-id-kpi-val mono">{txTimestamps.length}</span>
+          </div>
+          <div className="wb-id-kpi-tile">
+            <span className="wb-id-kpi-label">Sender-Epoch Sigs</span>
+            <span className="wb-id-kpi-val mono">{signatureRows.length}</span>
+          </div>
+          <div className="wb-id-kpi-tile">
+            <span className="wb-id-kpi-label">Non-Zero Δt / Total</span>
+            <span className="wb-id-kpi-val mono">
+              {nonZeroIntervals} / {intervals.length}
+            </span>
+          </div>
+          <div className="wb-id-kpi-tile">
+            <span className="wb-id-kpi-label">
+              {isObserver ? "Eval Mean Latency" : `Eval Mean Latency (Ep ${simConfig.epoch})`}
+            </span>
+            <span className="wb-id-kpi-val mono">
+              {isObserver
+                ? "Withheld (Observer)"
+                : formatMetric4(evalSim?.latency_stats.mean_latency)}
+            </span>
+          </div>
+        </div>
+
         {/* Charts Row: Timestamps + Intervals + Evaluator Delivery Latency */}
         <div className="wb-exp-charts-grid">
           <GroupedBarChart
@@ -354,6 +396,7 @@ export function TimingTelemetryPane() {
             subtitle="Single-burst nodes record Δt = 0.0 when forwarding happens at one simulation timestamp"
             items={intHistItems}
             maxValue={Math.max(1, ...intHistItems.map((x) => x.values[0].value ?? 0))}
+            emptyMessage="No multi-transmission intervals recorded in single-burst mode."
           />
 
           {!isObserver && evalSim ? (
@@ -376,27 +419,33 @@ export function TimingTelemetryPane() {
 
         {/* Searchable Observed Signature Timing Table */}
         <div className="wb-custom-toolbar">
-          <div className="wb-field" style={{ flex: 1, maxWidth: 300 }}>
-            <Search size={12} />
+          <label className="wb-field" style={{ flex: 1, maxWidth: 320 }}>
+            <Search size={12} aria-hidden="true" />
+            <span className="wb-sr-only">Filter signature table</span>
             <input
               type="text"
               className="wb-input mono"
               style={{ width: "100%" }}
               placeholder="Filter visible_id, epoch, or TTL sequence..."
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
             />
-          </div>
-          <span className="mono" style={{ fontSize: 10.5, color: "#9aa3b2" }}>
-            Showing {filteredRows.length} / {signatureRows.length} sender-epoch signatures
+          </label>
+          <span className="mono wb-subtle-meta">
+            {pagination.totalRows === 0
+              ? `0 / ${signatureRows.length} matching signatures`
+              : `Rows ${pagination.startRowDisplay}–${pagination.endRowDisplay} of ${pagination.totalRows} filtered (${signatureRows.length} total)`}
           </span>
         </div>
 
-        <div className="wb-table-frame">
+        <div className="wb-table-frame wb-table-frame-scroll">
           <table className="wb-research-table">
             <thead>
               <tr>
-                <th>Epoch</th>
+                <th className="wb-sticky-col">Epoch</th>
                 <th>Visible Sender ID</th>
                 <th>TX Count</th>
                 <th>Recorded Timestamps (exact)</th>
@@ -405,23 +454,80 @@ export function TimingTelemetryPane() {
               </tr>
             </thead>
             <tbody>
-              {filteredRows.slice(0, 200).map((r, i) => (
-                <tr key={`${r.epoch}-${r.visible_id}-${i}`}>
-                  <td className="mono num">{r.epoch}</td>
-                  <td className="mono" title={r.visible_id}>
-                    {r.visible_id}
+              {pagination.pageRows.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="mono wb-empty-table-cell">
+                    No sender-epoch signatures match &ldquo;{search}&rdquo;.
                   </td>
-                  <td className="mono num">{r.tx_count}</td>
-                  <td className="mono">[{r.timestamps.join(", ")}]</td>
-                  <td className="mono">
-                    {r.intervals.length > 0 ? `[${r.intervals.join(", ")}]` : "[]"}
-                  </td>
-                  <td className="mono">[{r.ttl_sequence.join(", ")}]</td>
                 </tr>
-              ))}
+              ) : (
+                pagination.pageRows.map((r, i) => (
+                  <tr key={`${r.epoch}-${r.visible_id}-${i}`}>
+                    <td className="mono num wb-sticky-col">{r.epoch}</td>
+                    <td className="mono" title={r.visible_id}>
+                      {r.visible_id}
+                    </td>
+                    <td className="mono num">{r.tx_count}</td>
+                    <td className="mono">[{r.timestamps.join(", ")}]</td>
+                    <td className="mono">
+                      {r.intervals.length > 0 ? `[${r.intervals.join(", ")}]` : "[]"}
+                    </td>
+                    <td className="mono">[{r.ttl_sequence.join(", ")}]</td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
+
+        {pagination.totalRows > 0 ? (
+          <div className="wb-pagination-bar mono" role="navigation" aria-label="Telemetry table pagination">
+            <span className="wb-pagination-info">
+              Showing {pagination.startRowDisplay}–{pagination.endRowDisplay} of {pagination.totalRows}
+            </span>
+            <div className="wb-pagination-controls">
+              <label className="wb-field">
+                <span>Per page</span>
+                <select
+                  className="wb-select"
+                  value={pageSize}
+                  onChange={(e) => {
+                    setPageSize(Number(e.target.value));
+                    setPage(1);
+                  }}
+                >
+                  <option value={25}>25</option>
+                  <option value={50}>50</option>
+                  <option value={100}>100</option>
+                  <option value={250}>250</option>
+                </select>
+              </label>
+              <button
+                type="button"
+                className="wb-btn"
+                disabled={pagination.safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                aria-label="Previous telemetry page"
+              >
+                <ChevronLeft size={12} aria-hidden="true" />
+                <span>Prev</span>
+              </button>
+              <span className="wb-pill">
+                Page {pagination.safePage} / {pagination.totalPages}
+              </span>
+              <button
+                type="button"
+                className="wb-btn"
+                disabled={pagination.safePage >= pagination.totalPages}
+                onClick={() => setPage((p) => Math.min(pagination.totalPages, p + 1))}
+                aria-label="Next telemetry page"
+              >
+                <span>Next</span>
+                <ChevronRight size={12} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        ) : null}
       </div>
     </div>
   );

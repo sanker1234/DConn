@@ -139,7 +139,7 @@ export function EventConsole({ data, timelineMax }: EventConsoleProps) {
             columnHelper.display({
               id: "receiver_hidden",
               header: "Receiver",
-              cell: () => <span style={{ color: "#707989" }}>Hidden (Observer)</span>,
+              cell: () => <span style={{ color: "var(--text-muted)" }}>Hidden (Observer)</span>,
             }),
           ]
         : [
@@ -282,7 +282,7 @@ export function EventConsole({ data, timelineMax }: EventConsoleProps) {
             <tbody>
               {virtualItems.length === 0 ? (
                 <tr>
-                  <td colSpan={columns.length} style={{ color: "#707989", padding: 10 }}>
+                  <td colSpan={columns.length} style={{ color: "var(--text-muted)", padding: 10 }}>
                     No recorded events match current filter criteria.
                   </td>
                 </tr>
@@ -339,10 +339,10 @@ export function EventConsole({ data, timelineMax }: EventConsoleProps) {
         <div className="wb-ev-detail" aria-label="Selected event packet detail">
           <div
             style={{
-              color: "#8a93a3",
+              color: "var(--text-secondary)",
               textTransform: "uppercase",
               fontSize: 10,
-              borderBottom: "1px solid #282e3a",
+              borderBottom: "1px solid var(--border)",
               paddingBottom: 3,
               marginBottom: 6,
             }}
@@ -351,29 +351,29 @@ export function EventConsole({ data, timelineMax }: EventConsoleProps) {
           </div>
           {activeDetail ? (
             <div style={{ lineHeight: 1.55 }}>
-              <div style={{ color: "#d6dce6" }}>
+              <div style={{ color: "var(--text)", fontWeight: 600 }}>
                 ▸ Simulation Event #{activeDetail.idx} ({activeDetail.status.toUpperCase()})
               </div>
-              <div style={{ paddingLeft: 12, color: "#9aa3b2" }}>
+              <div style={{ paddingLeft: 12, color: "var(--text-dim)" }}>
                 <div>
-                  • Sim Timestamp: <span style={{ color: "#d6dce6" }}>{activeDetail.time.toFixed(6)} u</span>
+                  • Sim Timestamp: <span style={{ color: "var(--text)" }}>{activeDetail.time.toFixed(6)} u</span>
                 </div>
                 <div>
-                  • Message ID: <span style={{ color: "#d6dce6" }}>{activeDetail.messageId}</span>
+                  • Message ID: <span style={{ color: "var(--text)" }}>{activeDetail.messageId}</span>
                 </div>
                 <div>
-                  • Remaining TTL: <span style={{ color: "#d6dce6" }}>{activeDetail.ttl}</span>
+                  • Remaining TTL: <span style={{ color: "var(--text)" }}>{activeDetail.ttl}</span>
                 </div>
                 <div>
                   • Visible Sender:{" "}
-                  <span style={{ color: "#a9c6e2" }}>{activeDetail.senderVisible}</span>
+                  <span style={{ color: "var(--accent-primary-text)" }}>{activeDetail.senderVisible}</span>
                 </div>
                 {isObserver ? (
                   <>
-                    <div style={{ color: "#707989" }}>
+                    <div style={{ color: "var(--text-muted)" }}>
                       • Receiver Identity: Stripped in Observer (Public) perspective
                     </div>
-                    <div style={{ color: "#8a93a3" }}>
+                    <div style={{ color: "var(--text-dim)" }}>
                       • Disclosure Scope:{" "}
                       {data.telemetry.disclosure_mode === "minimum_disclosure_token"
                         ? "Minimum-disclosure tokens (unlinked)"
@@ -384,13 +384,13 @@ export function EventConsole({ data, timelineMax }: EventConsoleProps) {
                   <>
                     <div>
                       • Internal Hop:{" "}
-                      <span style={{ color: "#e4bc80" }}>
+                      <span style={{ color: "var(--warning-text)" }}>
                         node-{activeDetail.senderKey} → node-{activeDetail.receiverId}
                       </span>
                     </div>
                     <div>
                       • Receiver First Delivery:{" "}
-                      <span style={{ color: "#d6dce6" }}>
+                      <span style={{ color: "var(--text)" }}>
                         {activeDetail.deliveryTime !== null
                           ? `${activeDetail.deliveryTime.toFixed(6)} u`
                           : "Duplicate / unrecorded"}
@@ -401,7 +401,7 @@ export function EventConsole({ data, timelineMax }: EventConsoleProps) {
               </div>
             </div>
           ) : (
-            <div style={{ color: "#707989" }}>Select a row to inspect event metadata.</div>
+            <div style={{ color: "var(--text-muted)" }}>Select a row to inspect event metadata.</div>
           )}
         </div>
       </div>

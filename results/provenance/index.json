@@ -1,0 +1,332 @@
+{
+  "artifact_count": 23,
+  "artifact_index": [
+    {
+      "experiment_id": "stage1_correlation",
+      "file_type": "csv",
+      "generating_script": "experiments/run_correlation_study.py",
+      "manifest_path": "results/provenance/stage1_correlation.json",
+      "path": "results/correlation_study_transitions.csv",
+      "sha256": "d36280171e34f4b73a267fa065906bf7c9f6ea168405fbb4c6e7694c1412cd64",
+      "size_bytes": 79317
+    },
+    {
+      "experiment_id": "stage1_correlation",
+      "file_type": "csv",
+      "generating_script": "experiments/run_correlation_study.py",
+      "manifest_path": "results/provenance/stage1_correlation.json",
+      "path": "results/correlation_study_seed_means.csv",
+      "sha256": "dd25498cadec45a96ad4a3d5bdc5d95672bf74215bf174c48dd52ba633bfe5ba",
+      "size_bytes": 19168
+    },
+    {
+      "experiment_id": "stage1_correlation",
+      "file_type": "csv",
+      "generating_script": "experiments/run_correlation_study.py",
+      "manifest_path": "results/provenance/stage1_correlation.json",
+      "path": "results/correlation_study_summary.csv",
+      "sha256": "9be90b254856e2fad1467bade81fef3e34dbeb52a54ead2a46b333802be5f617",
+      "size_bytes": 6083
+    },
+    {
+      "experiment_id": "stage1_graph_reconstruction",
+      "file_type": "csv",
+      "generating_script": "experiments/run_graph_reconstruction_study.py",
+      "manifest_path": "results/provenance/stage1_graph_reconstruction.json",
+      "path": "results/graph_reconstruction_study_runs.csv",
+      "sha256": "17a241f9807fd4b610e5e7ec3a5413e522fe756d42b46443c4b9cd685c8605cc",
+      "size_bytes": 3723
+    },
+    {
+      "experiment_id": "stage1_graph_reconstruction",
+      "file_type": "csv",
+      "generating_script": "experiments/run_graph_reconstruction_study.py",
+      "manifest_path": "results/provenance/stage1_graph_reconstruction.json",
+      "path": "results/graph_reconstruction_study_summary.csv",
+      "sha256": "f688381b666c1c9201235d4aea4b54e24ac385bf1205ea8a93fe1bc6e8029100",
+      "size_bytes": 830
+    },
+    {
+      "experiment_id": "stage1_figures",
+      "file_type": "png",
+      "generating_script": "experiments/generate_visualizations.py",
+      "manifest_path": "results/provenance/stage1_figures.json",
+      "path": "results/figures/direct_jitter_0.png",
+      "sha256": "bcaab085310e9eaa3a88f2722d6d74d6a231f3c588d938592d4441237ba23050",
+      "size_bytes": 123008
+    },
+    {
+      "experiment_id": "stage1_figures",
+      "file_type": "png",
+      "generating_script": "experiments/generate_visualizations.py",
+      "manifest_path": "results/provenance/stage1_figures.json",
+      "path": "results/figures/exact_traffic_jitter_0.png",
+      "sha256": "550af08971e50e2026873eef2c66192b33ecbc7b5763d07edcde23af289bcefe",
+      "size_bytes": 150099
+    },
+    {
+      "experiment_id": "stage1_figures",
+      "file_type": "png",
+      "generating_script": "experiments/generate_visualizations.py",
+      "manifest_path": "results/provenance/stage1_figures.json",
+      "path": "results/figures/exact_traffic_jitter_0_2.png",
+      "sha256": "f7fdd0c49a7f8f306a425ab3106d1ee7d0caf36e17b63503fc450a6a88b08709",
+      "size_bytes": 136490
+    },
+    {
+      "experiment_id": "stage1_figures",
+      "file_type": "png",
+      "generating_script": "experiments/generate_visualizations.py",
+      "manifest_path": "results/provenance/stage1_figures.json",
+      "path": "results/figures/approximate_traffic_jitter_0.png",
+      "sha256": "80fa84a8ce704b824e2f1f90a4afa750b206c36d9517f163d3c765ebc0ec7585",
+      "size_bytes": 153102
+    },
+    {
+      "experiment_id": "stage1_figures",
+      "file_type": "png",
+      "generating_script": "experiments/generate_visualizations.py",
+      "manifest_path": "results/provenance/stage1_figures.json",
+      "path": "results/figures/approximate_traffic_jitter_0_2.png",
+      "sha256": "2145213e562ae7732bd507f43096755061e2555ef6957e258a8df581796790b2",
+      "size_bytes": 153805
+    },
+    {
+      "experiment_id": "stage1_figures",
+      "file_type": "png",
+      "generating_script": "experiments/generate_visualizations.py",
+      "manifest_path": "results/provenance/stage1_figures.json",
+      "path": "results/figures/graph_f1.png",
+      "sha256": "6c0740725bd5a63700f3b71d067abe6ea41fd82587102dead4847d6c1b97a825",
+      "size_bytes": 130234
+    },
+    {
+      "experiment_id": "stage1_figures",
+      "file_type": "png",
+      "generating_script": "experiments/generate_visualizations.py",
+      "manifest_path": "results/provenance/stage1_figures.json",
+      "path": "results/figures/graph_jaccard.png",
+      "sha256": "24747a7a4cc28550ed6d65c0190d90314cdcfa265795e658aa33ce38c0750b7c",
+      "size_bytes": 138162
+    },
+    {
+      "experiment_id": "stage4_workload_correlation",
+      "file_type": "csv",
+      "generating_script": "experiments/run_stage4_workload_correlation.py",
+      "manifest_path": "results/provenance/stage4_workload_correlation.json",
+      "path": "results/stage4/workload_correlation_transitions.csv",
+      "sha256": "56b933778cce123317b5b29abb078c9f8e65844bc75d3eef9f1b3d8455aea78c",
+      "size_bytes": 542318
+    },
+    {
+      "experiment_id": "stage4_workload_correlation",
+      "file_type": "csv",
+      "generating_script": "experiments/run_stage4_workload_correlation.py",
+      "manifest_path": "results/provenance/stage4_workload_correlation.json",
+      "path": "results/stage4/workload_correlation_seed_means.csv",
+      "sha256": "8e3bf1d8f9dd1958cc188479be7edae59c518725c3d762a9fe7810e2023ee76b",
+      "size_bytes": 138653
+    },
+    {
+      "experiment_id": "stage4_workload_correlation",
+      "file_type": "csv",
+      "generating_script": "experiments/run_stage4_workload_correlation.py",
+      "manifest_path": "results/provenance/stage4_workload_correlation.json",
+      "path": "results/stage4/workload_correlation_summary.csv",
+      "sha256": "4f1f0acf9ff4f897181163f26be90a350c84a5a38c2fd4b47d1776827ff39139",
+      "size_bytes": 40438
+    },
+    {
+      "experiment_id": "stage4_ttl_inference",
+      "file_type": "csv",
+      "generating_script": "experiments/run_stage4_ttl_inference.py",
+      "manifest_path": "results/provenance/stage4_ttl_inference.json",
+      "path": "results/stage4/ttl_inference_runs.csv",
+      "sha256": "bc7a3764e519bf17fb4203c824c99e4cb3e585e15224bee7439ead07209f58f2",
+      "size_bytes": 299614
+    },
+    {
+      "experiment_id": "stage4_ttl_inference",
+      "file_type": "csv",
+      "generating_script": "experiments/run_stage4_ttl_inference.py",
+      "manifest_path": "results/provenance/stage4_ttl_inference.json",
+      "path": "results/stage4/ttl_inference_seed_means.csv",
+      "sha256": "eb0a094a20ccc7655ad989bd3eebe2d3e03905e01512f810f19a923fe94b06ad",
+      "size_bytes": 261045
+    },
+    {
+      "experiment_id": "stage4_ttl_inference",
+      "file_type": "csv",
+      "generating_script": "experiments/run_stage4_ttl_inference.py",
+      "manifest_path": "results/provenance/stage4_ttl_inference.json",
+      "path": "results/stage4/ttl_inference_summary.csv",
+      "sha256": "6553255dee5f104782fd9c9b9bd7a2b53790d62e1dc64548a4127691e55a3075",
+      "size_bytes": 76661
+    },
+    {
+      "experiment_id": "stage4_figures",
+      "file_type": "png",
+      "generating_script": "experiments/generate_stage4_visualizations.py",
+      "manifest_path": "results/provenance/stage4_figures.json",
+      "path": "results/stage4/figures/attack_overview_b0_to_b3.png",
+      "sha256": "00e71a468c1de88dc52639a8abcb3923ba2f36a84d9d8acc90bfd0d91ed20a8c",
+      "size_bytes": 171919
+    },
+    {
+      "experiment_id": "stage4_figures",
+      "file_type": "png",
+      "generating_script": "experiments/generate_stage4_visualizations.py",
+      "manifest_path": "results/provenance/stage4_figures.json",
+      "path": "results/stage4/figures/workload_correlation_by_size.png",
+      "sha256": "39687a20aff19990fb0cd05b308465c4e846e2e4cdfeb431398c50302050d000",
+      "size_bytes": 302779
+    },
+    {
+      "experiment_id": "stage4_figures",
+      "file_type": "png",
+      "generating_script": "experiments/generate_stage4_visualizations.py",
+      "manifest_path": "results/provenance/stage4_figures.json",
+      "path": "results/stage4/figures/workload_tolerance_sensitivity.png",
+      "sha256": "550b1942a484735128602ad67fde103ca2948fd7080e4f4bcc808322040c78ca",
+      "size_bytes": 218458
+    },
+    {
+      "experiment_id": "stage4_figures",
+      "file_type": "png",
+      "generating_script": "experiments/generate_stage4_visualizations.py",
+      "manifest_path": "results/provenance/stage4_figures.json",
+      "path": "results/stage4/figures/ttl_inference_targets_comparison.png",
+      "sha256": "90a341387e58eb2e01cfb564004484cc369fc9c1d6649bd49aeb2d2a0a5bf20a",
+      "size_bytes": 440200
+    },
+    {
+      "experiment_id": "stage4_figures",
+      "file_type": "png",
+      "generating_script": "experiments/generate_stage4_visualizations.py",
+      "manifest_path": "results/provenance/stage4_figures.json",
+      "path": "results/stage4/figures/ttl_ambiguity_diagnostics.png",
+      "sha256": "7515e838c0bb6173a4bc34efa26aa49d21aacf4a57298a08c0c9bda030f0fc4c",
+      "size_bytes": 313748
+    }
+  ],
+  "generated_at_utc": "2026-12-09T03:12:53Z",
+  "generation_mode": "captured_from_existing_artifacts",
+  "git_capture_summary": {
+    "branch": "dev",
+    "commit_sha": "005ab2317351d5d1d04979e5a747ab13aff3c038",
+    "dirty": true,
+    "source_tree_sha256": "64fd6bcfefd40c6316d842f6fa91caa162e6777ac2101a8f02dbd1119152b358"
+  },
+  "manifest_count": 6,
+  "manifests": [
+    {
+      "artifact_count": 3,
+      "artifact_kind": "dataset",
+      "artifact_paths": [
+        "results/correlation_study_transitions.csv",
+        "results/correlation_study_seed_means.csv",
+        "results/correlation_study_summary.csv"
+      ],
+      "experiment_id": "stage1_correlation",
+      "generating_script": "experiments/run_correlation_study.py",
+      "input_artifact_paths": [],
+      "manifest_path": "results/provenance/stage1_correlation.json",
+      "sha256": "e89d8ed0ed104a914be55efc8e1a8e43b30171fa3f3a1c00c3e93830abf74d79",
+      "size_bytes": 11757,
+      "title": "Stage 1 Multi-Seed Identity Correlation Study"
+    },
+    {
+      "artifact_count": 2,
+      "artifact_kind": "dataset",
+      "artifact_paths": [
+        "results/graph_reconstruction_study_runs.csv",
+        "results/graph_reconstruction_study_summary.csv"
+      ],
+      "experiment_id": "stage1_graph_reconstruction",
+      "generating_script": "experiments/run_graph_reconstruction_study.py",
+      "input_artifact_paths": [],
+      "manifest_path": "results/provenance/stage1_graph_reconstruction.json",
+      "sha256": "78049faff01ddaf5a519ccbdde13c9226fa8f5a93db44dcf137ee9c4ec3f4447",
+      "size_bytes": 10978,
+      "title": "Stage 1 Announcement-Only Graph Reconstruction Study"
+    },
+    {
+      "artifact_count": 7,
+      "artifact_kind": "figure",
+      "artifact_paths": [
+        "results/figures/direct_jitter_0.png",
+        "results/figures/exact_traffic_jitter_0.png",
+        "results/figures/exact_traffic_jitter_0_2.png",
+        "results/figures/approximate_traffic_jitter_0.png",
+        "results/figures/approximate_traffic_jitter_0_2.png",
+        "results/figures/graph_f1.png",
+        "results/figures/graph_jaccard.png"
+      ],
+      "experiment_id": "stage1_figures",
+      "generating_script": "experiments/generate_visualizations.py",
+      "input_artifact_paths": [
+        "results/correlation_study_summary.csv",
+        "results/graph_reconstruction_study_summary.csv"
+      ],
+      "manifest_path": "results/provenance/stage1_figures.json",
+      "sha256": "63817a5a93e7e6a8b6392ae69bf92ce32a07d186883a08118f53d9f7727879a2",
+      "size_bytes": 13224,
+      "title": "Stage 1 Canonical Research Visualization Figures"
+    },
+    {
+      "artifact_count": 3,
+      "artifact_kind": "dataset",
+      "artifact_paths": [
+        "results/stage4/workload_correlation_transitions.csv",
+        "results/stage4/workload_correlation_seed_means.csv",
+        "results/stage4/workload_correlation_summary.csv"
+      ],
+      "experiment_id": "stage4_workload_correlation",
+      "generating_script": "experiments/run_stage4_workload_correlation.py",
+      "input_artifact_paths": [],
+      "manifest_path": "results/provenance/stage4_workload_correlation.json",
+      "sha256": "ac9087df6c368a3c03441d4f086e2f1d9c38bba2b1d4aa67fa3c5f1ed9056335",
+      "size_bytes": 12663,
+      "title": "Stage 4 Multi-Message Workload Identity Correlation Study"
+    },
+    {
+      "artifact_count": 3,
+      "artifact_kind": "dataset",
+      "artifact_paths": [
+        "results/stage4/ttl_inference_runs.csv",
+        "results/stage4/ttl_inference_seed_means.csv",
+        "results/stage4/ttl_inference_summary.csv"
+      ],
+      "experiment_id": "stage4_ttl_inference",
+      "generating_script": "experiments/run_stage4_ttl_inference.py",
+      "input_artifact_paths": [],
+      "manifest_path": "results/provenance/stage4_ttl_inference.json",
+      "sha256": "e460bd2ca5cd2f1af0207c45d76251fe41d47844d1771fc1c1912a7fab28bea7",
+      "size_bytes": 13485,
+      "title": "Stage 4 TTL-Causality vs Announcement-Only Topology Inference Study"
+    },
+    {
+      "artifact_count": 5,
+      "artifact_kind": "figure",
+      "artifact_paths": [
+        "results/stage4/figures/attack_overview_b0_to_b3.png",
+        "results/stage4/figures/workload_correlation_by_size.png",
+        "results/stage4/figures/workload_tolerance_sensitivity.png",
+        "results/stage4/figures/ttl_inference_targets_comparison.png",
+        "results/stage4/figures/ttl_ambiguity_diagnostics.png"
+      ],
+      "experiment_id": "stage4_figures",
+      "generating_script": "experiments/generate_stage4_visualizations.py",
+      "input_artifact_paths": [
+        "results/stage4/workload_correlation_summary.csv",
+        "results/stage4/ttl_inference_summary.csv"
+      ],
+      "manifest_path": "results/provenance/stage4_figures.json",
+      "sha256": "47c350e92163ba7670fc38c22cfaf19fff3c17b2c9645fc2e6a6757181131615",
+      "size_bytes": 13727,
+      "title": "Stage 4 Evaluation Visualization Figures"
+    }
+  ],
+  "reproducible_from_commit_only": false,
+  "schema_version": "dconn.provenance/v1"
+}

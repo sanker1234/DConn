@@ -3,31 +3,35 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from typing import Any
+import json
+import logging
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Response, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 import pandas as pd
 
-from dashboard.services.analytics import (
+from dconn_api.services.analytics import (
     build_scenario_comparison_matrix,
     compute_graph_confusion_summary,
     compute_timing_jitter_deltas,
     derive_research_findings,
 )
-from dashboard.services.data_loader import (
+from dconn_api.services.data_loader import (
     DATASET_SPECS,
     compute_research_metadata,
-    discover_custom_runs,
     load_all_datasets,
 )
 from dconn_api.sanitizer import (
     project_evaluator_identity_investigation,
     project_evaluator_snapshot,
     project_evaluator_trace,
+    project_evaluator_ttl_inference,
     project_observer_identity_investigation,
     project_observer_snapshot,
     project_observer_trace,
+    project_observer_ttl_inference,
 )
 from dconn_api.schemas import (
     ComparisonCreateRequest,
@@ -37,6 +41,7 @@ from dconn_api.schemas import (
     EvaluatorComparisonResponse,
     EvaluatorIdentityInvestigationResponse,
     EvaluatorSimulationResponse,
+    EvaluatorTTLInferenceResponse,
     EvaluatorTraceResponse,
     HealthResponse,
     IdentityInvestigationCreateRequest,
@@ -44,15 +49,28 @@ from dconn_api.schemas import (
     ObserverComparisonResponse,
     ObserverIdentityInvestigationResponse,
     ObserverSimulationResponse,
+    ObserverTTLInferenceResponse,
     ObserverTraceResponse,
     Perspective,
     SimulationCreateRequest,
     SimulationCreatedResponse,
+    TTLInferenceCreateRequest,
+    TTLInferenceCreatedResponse,
     TimingSweepCreateRequest,
     TimingSweepCreatedResponse,
     TimingSweepResponse,
 )
+from dconn_api.stage4_data import (
+    dataframe_to_json_records,
+    list_stage4_dataset_catalog,
+    list_stage4_figures,
+    query_stage4_dataset,
+    resolve_stage4_figure_path,
+    sanitize_json_value,
+)
 from dconn_api.store import ResearchWorkbenchStore
+
+logger = logging.getLogger("dconn_api.app")
 
 
 def _parse_edge_param(selected_edge: str | None) -> tuple[int, int] | None:
@@ -92,7 +110,7 @@ def create_app() -> FastAPI:
     def get_health() -> HealthResponse:
         bundle = load_all_datasets()
         meta = compute_research_metadata(bundle)
-        custom_runs = discover_custom_runs()
+        custom_runs = store.list_custom_runs()
         return HealthResponse(
             status="ok",
             engine_ready=True,
@@ -158,7 +176,7 @@ def create_app() -> FastAPI:
             "columns": list(df.columns),
             "total_rows": total_rows,
             "filtered_rows": int(len(df)),
-            "rows": df.to_dict(orient="records"),
+            "rows": dataframe_to_json_records(df),
         }
 
     @app.get("/api/v1/analytics/summary")
@@ -392,6 +410,54 @@ def create_app() -> FastAPI:
         return TimingSweepResponse(sweep_id=rec.sweep_id, config=rec.config, rows=rec.rows)
 
     # ------------------------------------------------------------------
+    # Stage 3 TTL-Causality Inference Lifecycle: POST then GET
+    # ------------------------------------------------------------------
+
+    @app.post("/api/v1/ttl-inference", response_model=TTLInferenceCreatedResponse)
+    def create_ttl_inference(
+        req: TTLInferenceCreateRequest,
+        response: Response,
+    ) -> TTLInferenceCreatedResponse:
+        rec, cached = store.create_ttl_inference(req)
+        response.status_code = status.HTTP_200_OK if cached else status.HTTP_201_CREATED
+        return TTLInferenceCreatedResponse(
+            inference_id=rec.inference_id,
+            created_at=rec.created_at,
+            cached=cached,
+            config=rec.config,
+        )
+
+    @app.get(
+        "/api/v1/ttl-inference/{inference_id}",
+        response_model=ObserverTTLInferenceResponse | EvaluatorTTLInferenceResponse,
+    )
+    def get_ttl_inference(
+        inference_id: str,
+        perspective: Perspective = Query(default="observer"),
+        selected_edge: str | None = Query(default=None, description="Optional 'u,v' edge to inspect"),
+    ) -> ObserverTTLInferenceResponse | EvaluatorTTLInferenceResponse:
+        rec = store.get_ttl_inference(inference_id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail=f"TTL inference '{inference_id}' not found")
+        edge_pair = _parse_edge_param(selected_edge)
+        if perspective == "observer":
+            return project_observer_ttl_inference(
+                inference_id=rec.inference_id,
+                config=rec.config,
+                graph=rec.graph,
+                scenarios=rec.scenarios,
+                selected_edge=edge_pair,
+            )
+        return project_evaluator_ttl_inference(
+            inference_id=rec.inference_id,
+            perspective=perspective,
+            config=rec.config,
+            graph=rec.graph,
+            scenarios=rec.scenarios,
+            selected_edge=edge_pair,
+        )
+
+    # ------------------------------------------------------------------
     # Isolated Custom Studies (results/processed/custom_runs/)
     # ------------------------------------------------------------------
 
@@ -412,7 +478,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/v1/studies/custom")
     def list_custom_studies() -> list[dict[str, Any]]:
-        runs = discover_custom_runs()
+        runs = store.list_custom_runs()
         out = []
         for item in runs:
             clean = {k: v for k, v in item.items() if k != "path"}
@@ -424,18 +490,149 @@ def create_app() -> FastAPI:
         try:
             run_dir = store.resolve_custom_run_dir(run_id)
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=400, detail="Invalid custom run identifier") from exc
         if run_dir is None:
             raise HTTPException(status_code=404, detail=f"Custom run '{run_id}' not found")
 
-        meta = pd.read_json(run_dir / "metadata.json", typ="series").to_dict()
-        summary_df = pd.read_csv(run_dir / "summary.csv")
-        transitions_df = pd.read_csv(run_dir / "transitions.csv")
+        meta_path = run_dir / "metadata.json"
+        summary_path = run_dir / "summary.csv"
+        transitions_path = run_dir / "transitions.csv"
+        for req_path in (meta_path, summary_path, transitions_path):
+            if not req_path.is_file():
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Custom run '{run_id}' is missing required artifact '{req_path.name}'",
+                )
+
+        try:
+            raw_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            logger.warning("Malformed metadata for custom run %s (%s)", run_id, type(exc).__name__)
+            raise HTTPException(
+                status_code=422,
+                detail=f"Custom run '{run_id}' has malformed metadata",
+            ) from exc
+
+        if not isinstance(raw_meta, dict):
+            raise HTTPException(
+                status_code=422,
+                detail=f"Custom run '{run_id}' metadata must be a JSON object",
+            )
+
+        try:
+            summary_df = pd.read_csv(summary_path)
+            transitions_df = pd.read_csv(transitions_path)
+        except (
+            OSError,
+            UnicodeDecodeError,
+            pd.errors.EmptyDataError,
+            pd.errors.ParserError,
+            ValueError,
+        ) as exc:
+            logger.warning("Malformed CSV data for custom run %s (%s)", run_id, type(exc).__name__)
+            raise HTTPException(
+                status_code=422,
+                detail=f"Custom run '{run_id}' contains empty or malformed CSV data",
+            ) from exc
+
         return {
-            "metadata": meta,
-            "summary": summary_df.to_dict(orient="records"),
-            "transitions": transitions_df.to_dict(orient="records"),
+            "metadata": sanitize_json_value(raw_meta),
+            "summary": dataframe_to_json_records(summary_df),
+            "transitions": dataframe_to_json_records(transitions_df),
         }
+
+    # ------------------------------------------------------------------
+    # Stage 4 Research Datasets & Figure Gallery (Read-Only)
+    # ------------------------------------------------------------------
+
+    @app.get("/api/v1/stage4/datasets")
+    def get_stage4_datasets() -> dict[str, Any]:
+        try:
+            datasets = list_stage4_dataset_catalog()
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=f"Stage 4 dataset missing: {exc}") from exc
+        return {"datasets": datasets}
+
+    @app.get("/api/v1/stage4/datasets/{dataset_key}")
+    def get_stage4_dataset(
+        dataset_key: str,
+        scenario: Literal["B0", "B1", "B2", "B3"] | None = None,
+        node_count: int | None = Query(default=None, ge=2, le=500),
+        workload_regime: Literal["stationary", "varying_sources"] | None = None,
+        attack: (
+            Literal[
+                "direct",
+                "exact_traffic",
+                "exact_message_aware",
+                "approximate_traffic",
+                "approximate_message_aware",
+                "announcement_only",
+                "ttl_causality",
+            ]
+            | None
+        ) = None,
+        attack_method: Literal["announcement_only", "ttl_causality"] | None = None,
+        inference_mode: (
+            Literal[
+                "explicit_neighbours",
+                "unique_candidate_only",
+                "ambiguity_bounded",
+                "all_candidates",
+            ]
+            | None
+        ) = None,
+        evaluation_target: (
+            Literal["first_arrival_forwarding_edges", "physical_graph_edges"] | None
+        ) = None,
+        timing_jitter: float | None = Query(default=None, ge=0.0, allow_inf_nan=False),
+        num_messages: int | None = Query(default=None, ge=1, le=1000),
+        seed: int | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return query_stage4_dataset(
+                dataset_key,
+                scenario=scenario,
+                node_count=node_count,
+                workload_regime=workload_regime,
+                attack=attack,
+                attack_method=attack_method,
+                inference_mode=inference_mode,
+                evaluation_target=evaluation_target,
+                timing_jitter=timing_jitter,
+                num_messages=num_messages,
+                seed=seed,
+            )
+        except KeyError as exc:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Unknown Stage 4 dataset '{dataset_key}'",
+            ) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Stage 4 dataset file not found: {exc}",
+            ) from exc
+
+    @app.get("/api/v1/stage4/figures")
+    def get_stage4_figures() -> dict[str, Any]:
+        try:
+            figures = list_stage4_figures()
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=f"Stage 4 figure missing: {exc}") from exc
+        return {"figures": figures}
+
+    @app.get("/api/v1/stage4/figures/{filename:path}")
+    def get_stage4_figure(filename: str) -> FileResponse:
+        try:
+            fig_path = resolve_stage4_figure_path(filename)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except (KeyError, FileNotFoundError) as exc:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Unknown or missing Stage 4 figure '{filename}'",
+            ) from exc
+        return FileResponse(path=fig_path, media_type="image/png", filename=fig_path.name)
 
     return app
 

@@ -1,0 +1,406 @@
+{
+  "artifacts": [
+    {
+      "columns": [
+        "workload_regime",
+        "scenario",
+        "node_count",
+        "seed",
+        "timing_jitter",
+        "timing_tolerance",
+        "previous_epoch",
+        "current_epoch",
+        "attack",
+        "precision",
+        "recall",
+        "f1_score",
+        "prev_non_zero_interval_fraction",
+        "curr_non_zero_interval_fraction"
+      ],
+      "error": null,
+      "exists": true,
+      "file_type": "csv",
+      "path": "results/stage4/workload_correlation_transitions.csv",
+      "readable": true,
+      "row_count": 6720,
+      "sha256": "56b933778cce123317b5b29abb078c9f8e65844bc75d3eef9f1b3d8455aea78c",
+      "size_bytes": 542318,
+      "valid": true
+    },
+    {
+      "columns": [
+        "workload_regime",
+        "scenario",
+        "node_count",
+        "seed",
+        "timing_jitter",
+        "timing_tolerance",
+        "attack",
+        "precision",
+        "recall",
+        "f1_score",
+        "prev_non_zero_interval_fraction",
+        "curr_non_zero_interval_fraction",
+        "transitions"
+      ],
+      "error": null,
+      "exists": true,
+      "file_type": "csv",
+      "path": "results/stage4/workload_correlation_seed_means.csv",
+      "readable": true,
+      "row_count": 1680,
+      "sha256": "8e3bf1d8f9dd1958cc188479be7edae59c518725c3d762a9fe7810e2023ee76b",
+      "size_bytes": 138653,
+      "valid": true
+    },
+    {
+      "columns": [
+        "workload_regime",
+        "scenario",
+        "node_count",
+        "timing_jitter",
+        "timing_tolerance",
+        "attack",
+        "precision_mean",
+        "precision_std",
+        "recall_mean",
+        "recall_std",
+        "f1_mean",
+        "f1_std",
+        "non_zero_sender_fraction_mean",
+        "seed_count"
+      ],
+      "error": null,
+      "exists": true,
+      "file_type": "csv",
+      "path": "results/stage4/workload_correlation_summary.csv",
+      "readable": true,
+      "row_count": 336,
+      "sha256": "4f1f0acf9ff4f897181163f26be90a350c84a5a38c2fd4b47d1776827ff39139",
+      "size_bytes": 40438,
+      "valid": true
+    }
+  ],
+  "configuration": {
+    "api_defaults_comparison": {
+      "CustomStudyCreateRequest": "Uses single-message run_multi_epoch_suite (not Stage 4 multi-message workload)"
+    },
+    "explicit_parameters": {
+      "attacks": [
+        "direct",
+        "exact_traffic",
+        "exact_message_aware",
+        "approximate_traffic",
+        "approximate_message_aware"
+      ],
+      "epochs": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "injection_jitter_rule": "equals timing_jitter",
+      "node_counts": [
+        10,
+        50,
+        100
+      ],
+      "num_messages": 6,
+      "output_dir": "results/stage4",
+      "regimes": {
+        "stationary": {
+          "stationary_schedule": true,
+          "tolerances": [
+            0.05,
+            0.25,
+            0.45
+          ]
+        },
+        "varying_sources": {
+          "stationary_schedule": false,
+          "tolerances": [
+            0.45
+          ]
+        }
+      },
+      "seeds": [
+        11,
+        22,
+        33,
+        44,
+        55
+      ],
+      "timing_jitters": [
+        0.0,
+        0.2
+      ],
+      "timing_seed_override": "1000 + seed",
+      "transmission_delay": 1.0,
+      "ttl": 10,
+      "workload_seed_override": "2000 + seed"
+    },
+    "historical_config_verifiability": "verified_against_generating_script_source",
+    "implicit_defaults": {
+      "extra_edge_probability": 0.15,
+      "guard": 1.0,
+      "slot_stride": null,
+      "slot_stride_formula": "ttl * (delay + timing_jitter) + 2 * injection_jitter + guard",
+      "std_na_fill": 0.0
+    },
+    "module_defaults_comparison": {
+      "run_workload_multi_epoch_suite.timing_seed": 1000,
+      "run_workload_multi_epoch_suite.workload_seed": 2000,
+      "runner_override": "1000 + seed and 2000 + seed (not constant defaults)"
+    },
+    "original_wall_clock_duration": "not_recorded",
+    "scenarios": [
+      "B0",
+      "B1",
+      "B2",
+      "B3"
+    ],
+    "seed_formulas": {
+      "effective_source_seed": "2000 + seed (stationary) OR (2000 + seed) + epoch (varying_sources)",
+      "epoch_injection_seed": "(1000 + seed) + epoch",
+      "epoch_timing_seed": "(1000 + seed) + epoch",
+      "secrets_seed": "seed",
+      "timing_seed": "1000 + seed",
+      "topology_seed": "seed",
+      "workload_seed": "2000 + seed"
+    },
+    "simulation_assumptions": [
+      "Staggered non-overlapping flood slots isolate consecutive messages.",
+      "Observable cleartext message_id assumed for message-aware signature grouping.",
+      "varying_sources varies source selection only while holding num_messages=6 and ttl=10 fixed."
+    ]
+  },
+  "environment": {
+    "architecture": "arm64",
+    "capture_role": "current_capture_environment",
+    "captured_at_utc": "2026-12-09T03:12:53Z",
+    "dependencies": {
+      "matplotlib": "3.11.2",
+      "networkx": "3.7",
+      "numpy": "2.5.5",
+      "pandas": "3.1.2",
+      "simpy": "4.1.2"
+    },
+    "historical_execution_environment": {
+      "original_dependency_versions": "not_recorded",
+      "original_execution_timestamp_utc": "not_recorded",
+      "original_git_commit": "not_recorded",
+      "original_host_os": "not_recorded",
+      "original_python_version": "not_recorded"
+    },
+    "os_platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "project_version": "0.1.0",
+    "python_version": "3.13.9"
+  },
+  "experiment_id": "stage4_workload_correlation",
+  "generated_at_utc": "2026-12-09T03:12:53Z",
+  "generating_script": "experiments/run_stage4_workload_correlation.py",
+  "generation_mode": "captured_from_existing_artifacts",
+  "git": {
+    "branch": "dev",
+    "capture_role": "current_capture_state",
+    "commit_sha": "005ab2317351d5d1d04979e5a747ab13aff3c038",
+    "dirty": true,
+    "dirty_tracked_files": [
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn/correlation.py",
+        "readable": true,
+        "sha256": "08072bfc2815eb83135dcc1913d0fb72a86df40eee110d5f9aaaeccbb36d7ded",
+        "size_bytes": 20640,
+        "status": " M"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn/experiments.py",
+        "readable": true,
+        "sha256": "cb45f7b0430c1da3ceb2d94f089617c6f0c12d077bd865a01b68dcef493adda5",
+        "size_bytes": 27837,
+        "status": " M"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn/flooding.py",
+        "readable": true,
+        "sha256": "6cd4d3e6634b9067a9a3f43c47033e380cff49392c6a0c85e43ba52bbc523261",
+        "size_bytes": 15592,
+        "status": " M"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn/metrics.py",
+        "readable": true,
+        "sha256": "a15b08dc52aadce750f209a9ce8cd2ca93e2b3ad30f4df395c05a9320802de0a",
+        "size_bytes": 9998,
+        "status": " M"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn/observer.py",
+        "readable": true,
+        "sha256": "05e179b44cfacdd47f58c4b314fa56530b290249f380e99597c6c143aa88e4f7",
+        "size_bytes": 15593,
+        "status": " M"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn/simulation.py",
+        "readable": true,
+        "sha256": "01a8e2bcbff6b9f13f5ec3acd10f7560ff9924bef8a3cdbdde33643cb3e2fb35",
+        "size_bytes": 12972,
+        "status": " M"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn_api/app.py",
+        "readable": true,
+        "sha256": "f4c02d00ca9ccf9a3c6e065d6ca77e40185ce8be0a7e56b8aa7b564cd05114fe",
+        "size_bytes": 25265,
+        "status": " M"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn_api/sanitizer.py",
+        "readable": true,
+        "sha256": "0d9e483fcdc888a0b6a63c057947b07b2c5faf45173326cff05b6a446a037a32",
+        "size_bytes": 33959,
+        "status": " M"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn_api/schemas.py",
+        "readable": true,
+        "sha256": "c1003415525b119f5d7a69086a835fc0db69b0d568c447048e2f98668be51b15",
+        "size_bytes": 21855,
+        "status": " M"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn_api/store.py",
+        "readable": true,
+        "sha256": "28e085a8b7b8ed1c820c54889aa1bde3f4f64253f636657e021c3f00d9d84066",
+        "size_bytes": 24609,
+        "status": " M"
+      }
+    ],
+    "error": null,
+    "git_available": true,
+    "historical_commit_sha": "unknown",
+    "patch_sha256": "e76af6abb3b0d691fcf8b7d924f7b8b91026c2d3ab5dce92c12e98226d7966cd",
+    "relevant_dirty": true,
+    "reproducibility_note": "Working tree contains uncommitted modifications or untracked files; not reproducible from commit_sha alone (see dirty_tracked_files, untracked_relevant_files, patch_sha256, and source_tree_sha256).",
+    "reproducible_from_commit_only": false,
+    "source_tree_sha256": "64fd6bcfefd40c6316d842f6fa91caa162e6777ac2101a8f02dbd1119152b358",
+    "untracked_relevant_files": [
+      {
+        "error": null,
+        "exists": true,
+        "path": "experiments/generate_stage4_visualizations.py",
+        "readable": true,
+        "sha256": "8de6c27a17a09c3a8ef7efd854cae17de8be1e467bf5e18b06cf2a98133a384b",
+        "size_bytes": 12674,
+        "status": "??"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "experiments/run_stage4_ttl_inference.py",
+        "readable": true,
+        "sha256": "a37093caea4f1f12ba5983568f0d040c600f18b78fe34bdb16eb538e2ca87f97",
+        "size_bytes": 10510,
+        "status": "??"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "experiments/run_stage4_workload_correlation.py",
+        "readable": true,
+        "sha256": "0aa8da62778441081bd86dccd3d01727b02ed590a2fdf45a30881a64f5663fd7",
+        "size_bytes": 8868,
+        "status": "??"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn_api/services/__init__.py",
+        "readable": true,
+        "sha256": "73317ca8291a840daffa8374586e5fba9b9635ff8a1e4551f484bd434463416e",
+        "size_bytes": 2873,
+        "status": "??"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn_api/services/analytics.py",
+        "readable": true,
+        "sha256": "f0d0876dddf4963079419b3d00cb01dc846ea7f8fd10d33e5fe9211162ffcf29",
+        "size_bytes": 15186,
+        "status": "??"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn_api/services/data_loader.py",
+        "readable": true,
+        "sha256": "9869bd5b0bcbb1187997ed5725ede75cf41adc02fd5d3677d45942fe6d5a4e54",
+        "size_bytes": 18141,
+        "status": "??"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn_api/services/provenance.py",
+        "readable": true,
+        "sha256": "b9e356a2ed125db0c561fb4442e50c22280af40dd2ae0727bd5d34d83cc8c59c",
+        "size_bytes": 68828,
+        "status": "??"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn_api/services/simulation_service.py",
+        "readable": true,
+        "sha256": "249b07ebb94923bc0aa5ba032dc1604e34557f24663fb39eb24edfff6d2ef298",
+        "size_bytes": 16553,
+        "status": "??"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn_api/stage4_data.py",
+        "readable": true,
+        "sha256": "25a09c5f373d17c9a2f7f12942cfc98d33c8402f8e7e8ce527114300309e4ecc",
+        "size_bytes": 14452,
+        "status": "??"
+      }
+    ]
+  },
+  "historical_metadata_gaps": [
+    "Run timestamp, wall-clock duration, and dirty Git source hash at generation time were not persisted on disk.",
+    "Original execution timestamp, original Git state, original host OS, and original dependency versions at generation time are unrecorded."
+  ],
+  "input_artifacts": [],
+  "limitations": [
+    "Retrospective capture: manifests describe existing artifacts inspected after generation rather than live original execution hooks.",
+    "Filesystem modification times (st_mtime) are not used or claimed as historical experiment execution timestamps.",
+    "Current Git working tree is dirty or Git is unavailable; commit_sha alone does not establish reproduction (see source_tree_sha256)."
+  ],
+  "reproducible_from_commit_only": false,
+  "schema_version": "dconn.provenance/v1",
+  "title": "Stage 4 Multi-Message Workload Identity Correlation Study"
+}

@@ -338,6 +338,248 @@ export type DatasetKey =
   | "graph_runs"
   | "graph_summary";
 
+export type Stage4DatasetKey =
+  | "workload_correlation_transitions"
+  | "workload_correlation_seed_means"
+  | "workload_correlation_summary"
+  | "ttl_inference_runs"
+  | "ttl_inference_seed_means"
+  | "ttl_inference_summary";
+
+export type Stage4Domain = "workload_correlation" | "ttl_inference";
+
+export interface Stage4AvailableFilters {
+  workload_regime?: string[];
+  scenario?: ScenarioCode[];
+  node_count?: number[];
+  attack?: string[];
+  attack_method?: string[];
+  inference_mode?: string[];
+  evaluation_target?: string[];
+  timing_jitter?: number[];
+  num_messages?: number[];
+  seed?: number[];
+}
+
+export interface Stage4DatasetInfo {
+  dataset_key: Stage4DatasetKey;
+  filename: string;
+  label: string;
+  domain: Stage4Domain;
+  description: string;
+  row_count: number;
+  columns: string[];
+  available_filters: Stage4AvailableFilters;
+}
+
+export interface Stage4DatasetQueryResponse<TRow = Record<string, unknown>> {
+  dataset_key: Stage4DatasetKey;
+  domain: Stage4Domain;
+  filename: string;
+  label: string;
+  columns: string[];
+  total_rows: number;
+  filtered_rows: number;
+  available_filters: Stage4AvailableFilters;
+  rows: TRow[];
+}
+
+export type Stage4FigureInfo = {
+  filename: string;
+  title: string;
+  description: string;
+  url: string;
+  size_bytes: number;
+};
+
+// ---------------------------------------------------------------------------
+// Stage 3 TTL-Causality Inference (POST/GET /api/v1/ttl-inference)
+// ---------------------------------------------------------------------------
+
+export type TTLInferenceMode =
+  | "unique_candidate_only"
+  | "ambiguity_bounded"
+  | "all_candidates";
+
+export type TTLInferenceTarget =
+  | "first_arrival_forwarding_edges"
+  | "physical_graph_edges";
+
+export type GraphAttackMode = "announcement_only" | "ttl_causality";
+
+export interface TTLInferenceConfig {
+  scenario: ScenarioCode;
+  node_count: number;
+  seed: number;
+  epoch: number;
+  num_messages: number;
+  ttl: number;
+  transmission_delay: number;
+  timing_jitter: number;
+  delay_padding: number;
+  extra_edge_probability: number;
+  timing_seed: number;
+  workload_seed: number;
+  mode: TTLInferenceMode;
+  max_parent_candidates: number | null;
+}
+
+export interface TTLInferenceCreatedResponse {
+  inference_id: string;
+  created_at: string;
+  cached: boolean;
+  config: TTLInferenceConfig;
+}
+
+export interface ObserverTTLDiagnostics {
+  evaluated_child_events: number;
+  no_candidate_events: number;
+  unique_candidate_events: number;
+  ambiguous_events: number;
+  mean_candidate_set_size: number;
+  max_candidate_set_size: number;
+  unique_candidate_fraction: number;
+}
+
+export interface ObserverTTLCandidateObservation {
+  message_id: string;
+  child_slot: number;
+  child_visible: string;
+  child_ttl: number;
+  child_time: number;
+  candidate_parent_slots: number[];
+  candidate_parents: string[];
+  candidate_count: number;
+}
+
+export interface ObserverTTLCandidateEdge {
+  u_slot: number;
+  v_slot: number;
+  u_visible: string;
+  v_visible: string;
+  support: number;
+  fractional_weight: number;
+  supporting_observation_indices: number[];
+}
+
+export interface ObserverTTLScenarioView {
+  scenario: ScenarioCode;
+  disclosure_mode: "ordinary_list" | "minimum_disclosure_token";
+  observed_nodes: number;
+  observed_tx_count: number;
+  observed_announcements: number;
+  nodes: ObserverNode[];
+  announcements: ObserverAnnouncement[];
+  transmissions: ObserverTransmissionEvent[];
+  resolved_max_parent_candidates: number | null;
+  min_delay: number;
+  max_delay: number;
+  diagnostics: ObserverTTLDiagnostics;
+  candidate_observations: ObserverTTLCandidateObservation[];
+  candidate_edges: ObserverTTLCandidateEdge[];
+  announcement_inferred_edges: [number, number][];
+  selected_edge: [number, number] | null;
+}
+
+export interface ObserverTTLInferenceResponse {
+  inference_id: string;
+  perspective: "observer";
+  config: TTLInferenceConfig;
+  scenarios: Record<ScenarioCode, ObserverTTLScenarioView>;
+}
+
+export interface EvaluatorTTLTargetMetrics {
+  target: TTLInferenceTarget;
+  true_positives: number;
+  false_positives: number;
+  false_negatives: number;
+  precision: number;
+  recall: number;
+  f1_score: number;
+  jaccard: number;
+  inferred_edge_count: number;
+  target_edge_count: number;
+}
+
+export interface EvaluatorAnnouncementMetrics {
+  true_positives: number;
+  false_positives: number;
+  false_negatives: number;
+  precision: number;
+  recall: number;
+  f1_score: number;
+  jaccard: number;
+}
+
+export interface EvaluatorTTLTargetView {
+  target: TTLInferenceTarget;
+  target_edges: [number, number][];
+  edge_classifications: EvaluatorEdgeClassification[];
+  metrics: EvaluatorTTLTargetMetrics;
+}
+
+export interface EvaluatorTTLCandidateEdge {
+  u: number;
+  v: number;
+  u_visible: string;
+  v_visible: string;
+  support: number;
+  fractional_weight: number;
+  supporting_observation_indices: number[];
+}
+
+export interface EvaluatorTTLCandidateObservation {
+  message_id: string;
+  child_id: number;
+  child_visible: string;
+  child_ttl: number;
+  child_time: number;
+  candidate_parent_ids: number[];
+  candidate_parents: string[];
+  candidate_count: number;
+  true_first_arrival_parent: number | null;
+}
+
+export interface EvaluatorTTLNode {
+  id: number;
+  x: number;
+  y: number;
+  degree: number;
+  visible_id: string;
+  short_id: string;
+  tx_count: number;
+  neighbours: number[];
+  candidate_neighbours: number[];
+  announcement: Record<string, unknown> | null;
+}
+
+export interface EvaluatorTTLScenarioView {
+  scenario: ScenarioCode;
+  nodes: EvaluatorTTLNode[];
+  identity_to_node: Record<string, number>;
+  resolved_max_parent_candidates: number | null;
+  min_delay: number;
+  max_delay: number;
+  diagnostics: ObserverTTLDiagnostics;
+  candidate_observations: EvaluatorTTLCandidateObservation[];
+  candidate_edges: EvaluatorTTLCandidateEdge[];
+  first_arrival_target: EvaluatorTTLTargetView;
+  physical_target: EvaluatorTTLTargetView;
+  announcement_only_metrics: EvaluatorAnnouncementMetrics;
+  selected_edge: [number, number] | null;
+}
+
+export interface EvaluatorTTLInferenceResponse {
+  inference_id: string;
+  perspective: "evaluator_truth" | "evaluator_overlay";
+  config: TTLInferenceConfig;
+  scenarios: Record<ScenarioCode, EvaluatorTTLScenarioView>;
+}
+
+export type ScopedTTLInferenceResponse =
+  | ObserverTTLInferenceResponse
+  | EvaluatorTTLInferenceResponse;
+
 export interface CorrelationSummaryRow {
   scenario: ScenarioCode;
   node_count: number;

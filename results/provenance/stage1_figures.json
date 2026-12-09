@@ -1,0 +1,445 @@
+{
+  "artifacts": [
+    {
+      "dpi": [
+        299.9994,
+        299.9994
+      ],
+      "error": null,
+      "exists": true,
+      "file_type": "png",
+      "height": 1770,
+      "path": "results/figures/direct_jitter_0.png",
+      "readable": true,
+      "sha256": "bcaab085310e9eaa3a88f2722d6d74d6a231f3c588d938592d4441237ba23050",
+      "size_bytes": 123008,
+      "valid": true,
+      "width": 2969
+    },
+    {
+      "dpi": [
+        299.9994,
+        299.9994
+      ],
+      "error": null,
+      "exists": true,
+      "file_type": "png",
+      "height": 1770,
+      "path": "results/figures/exact_traffic_jitter_0.png",
+      "readable": true,
+      "sha256": "550af08971e50e2026873eef2c66192b33ecbc7b5763d07edcde23af289bcefe",
+      "size_bytes": 150099,
+      "valid": true,
+      "width": 2969
+    },
+    {
+      "dpi": [
+        299.9994,
+        299.9994
+      ],
+      "error": null,
+      "exists": true,
+      "file_type": "png",
+      "height": 1770,
+      "path": "results/figures/exact_traffic_jitter_0_2.png",
+      "readable": true,
+      "sha256": "f7fdd0c49a7f8f306a425ab3106d1ee7d0caf36e17b63503fc450a6a88b08709",
+      "size_bytes": 136490,
+      "valid": true,
+      "width": 2969
+    },
+    {
+      "dpi": [
+        299.9994,
+        299.9994
+      ],
+      "error": null,
+      "exists": true,
+      "file_type": "png",
+      "height": 1770,
+      "path": "results/figures/approximate_traffic_jitter_0.png",
+      "readable": true,
+      "sha256": "80fa84a8ce704b824e2f1f90a4afa750b206c36d9517f163d3c765ebc0ec7585",
+      "size_bytes": 153102,
+      "valid": true,
+      "width": 2969
+    },
+    {
+      "dpi": [
+        299.9994,
+        299.9994
+      ],
+      "error": null,
+      "exists": true,
+      "file_type": "png",
+      "height": 1770,
+      "path": "results/figures/approximate_traffic_jitter_0_2.png",
+      "readable": true,
+      "sha256": "2145213e562ae7732bd507f43096755061e2555ef6957e258a8df581796790b2",
+      "size_bytes": 153805,
+      "valid": true,
+      "width": 2969
+    },
+    {
+      "dpi": [
+        299.9994,
+        299.9994
+      ],
+      "error": null,
+      "exists": true,
+      "file_type": "png",
+      "height": 1770,
+      "path": "results/figures/graph_f1.png",
+      "readable": true,
+      "sha256": "6c0740725bd5a63700f3b71d067abe6ea41fd82587102dead4847d6c1b97a825",
+      "size_bytes": 130234,
+      "valid": true,
+      "width": 2969
+    },
+    {
+      "dpi": [
+        299.9994,
+        299.9994
+      ],
+      "error": null,
+      "exists": true,
+      "file_type": "png",
+      "height": 1770,
+      "path": "results/figures/graph_jaccard.png",
+      "readable": true,
+      "sha256": "24747a7a4cc28550ed6d65c0190d90314cdcfa265795e658aa33ce38c0750b7c",
+      "size_bytes": 138162,
+      "valid": true,
+      "width": 2969
+    }
+  ],
+  "configuration": {
+    "api_defaults_comparison": {},
+    "explicit_parameters": {
+      "bbox_inches": "tight",
+      "direct_jitters_plotted": [
+        0.0
+      ],
+      "dpi": 300,
+      "figsize": [
+        10,
+        6
+      ],
+      "identical_series_collapsed_via": "np.allclose",
+      "node_order": [
+        10,
+        50,
+        100
+      ],
+      "output_dir": "results/figures",
+      "scenario_order": [
+        "B0",
+        "B1",
+        "B2",
+        "B3"
+      ],
+      "traffic_jitters_plotted": [
+        0.0,
+        0.2
+      ]
+    },
+    "historical_config_verifiability": "verified_against_generating_script_source",
+    "implicit_defaults": {
+      "matplotlib_default_color_cycle": true,
+      "plt_tight_layout": true
+    },
+    "module_defaults_comparison": {},
+    "original_wall_clock_duration": "not_recorded",
+    "scenarios": [
+      "B0",
+      "B1",
+      "B2",
+      "B3"
+    ],
+    "seed_formulas": {
+      "randomness": "none (deterministic aggregation plots from summary CSVs)"
+    },
+    "simulation_assumptions": [
+      "Plots mean +/- 1 std across 5 seeds from precomputed Stage 1 summary CSVs."
+    ]
+  },
+  "environment": {
+    "architecture": "arm64",
+    "capture_role": "current_capture_environment",
+    "captured_at_utc": "2026-12-09T03:12:53Z",
+    "dependencies": {
+      "matplotlib": "3.11.2",
+      "networkx": "3.7",
+      "numpy": "2.5.5",
+      "pandas": "3.1.2",
+      "simpy": "4.1.2"
+    },
+    "historical_execution_environment": {
+      "original_dependency_versions": "not_recorded",
+      "original_execution_timestamp_utc": "not_recorded",
+      "original_git_commit": "not_recorded",
+      "original_host_os": "not_recorded",
+      "original_python_version": "not_recorded"
+    },
+    "os_platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "project_version": "0.1.0",
+    "python_version": "3.13.9"
+  },
+  "experiment_id": "stage1_figures",
+  "generated_at_utc": "2026-12-09T03:12:53Z",
+  "generating_script": "experiments/generate_visualizations.py",
+  "generation_mode": "captured_from_existing_artifacts",
+  "git": {
+    "branch": "dev",
+    "capture_role": "current_capture_state",
+    "commit_sha": "005ab2317351d5d1d04979e5a747ab13aff3c038",
+    "dirty": true,
+    "dirty_tracked_files": [
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn/correlation.py",
+        "readable": true,
+        "sha256": "08072bfc2815eb83135dcc1913d0fb72a86df40eee110d5f9aaaeccbb36d7ded",
+        "size_bytes": 20640,
+        "status": " M"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn/experiments.py",
+        "readable": true,
+        "sha256": "cb45f7b0430c1da3ceb2d94f089617c6f0c12d077bd865a01b68dcef493adda5",
+        "size_bytes": 27837,
+        "status": " M"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn/flooding.py",
+        "readable": true,
+        "sha256": "6cd4d3e6634b9067a9a3f43c47033e380cff49392c6a0c85e43ba52bbc523261",
+        "size_bytes": 15592,
+        "status": " M"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn/metrics.py",
+        "readable": true,
+        "sha256": "a15b08dc52aadce750f209a9ce8cd2ca93e2b3ad30f4df395c05a9320802de0a",
+        "size_bytes": 9998,
+        "status": " M"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn/observer.py",
+        "readable": true,
+        "sha256": "05e179b44cfacdd47f58c4b314fa56530b290249f380e99597c6c143aa88e4f7",
+        "size_bytes": 15593,
+        "status": " M"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn/simulation.py",
+        "readable": true,
+        "sha256": "01a8e2bcbff6b9f13f5ec3acd10f7560ff9924bef8a3cdbdde33643cb3e2fb35",
+        "size_bytes": 12972,
+        "status": " M"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn_api/app.py",
+        "readable": true,
+        "sha256": "f4c02d00ca9ccf9a3c6e065d6ca77e40185ce8be0a7e56b8aa7b564cd05114fe",
+        "size_bytes": 25265,
+        "status": " M"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn_api/sanitizer.py",
+        "readable": true,
+        "sha256": "0d9e483fcdc888a0b6a63c057947b07b2c5faf45173326cff05b6a446a037a32",
+        "size_bytes": 33959,
+        "status": " M"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn_api/schemas.py",
+        "readable": true,
+        "sha256": "c1003415525b119f5d7a69086a835fc0db69b0d568c447048e2f98668be51b15",
+        "size_bytes": 21855,
+        "status": " M"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn_api/store.py",
+        "readable": true,
+        "sha256": "28e085a8b7b8ed1c820c54889aa1bde3f4f64253f636657e021c3f00d9d84066",
+        "size_bytes": 24609,
+        "status": " M"
+      }
+    ],
+    "error": null,
+    "git_available": true,
+    "historical_commit_sha": "unknown",
+    "patch_sha256": "e76af6abb3b0d691fcf8b7d924f7b8b91026c2d3ab5dce92c12e98226d7966cd",
+    "relevant_dirty": true,
+    "reproducibility_note": "Working tree contains uncommitted modifications or untracked files; not reproducible from commit_sha alone (see dirty_tracked_files, untracked_relevant_files, patch_sha256, and source_tree_sha256).",
+    "reproducible_from_commit_only": false,
+    "source_tree_sha256": "64fd6bcfefd40c6316d842f6fa91caa162e6777ac2101a8f02dbd1119152b358",
+    "untracked_relevant_files": [
+      {
+        "error": null,
+        "exists": true,
+        "path": "experiments/generate_stage4_visualizations.py",
+        "readable": true,
+        "sha256": "8de6c27a17a09c3a8ef7efd854cae17de8be1e467bf5e18b06cf2a98133a384b",
+        "size_bytes": 12674,
+        "status": "??"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "experiments/run_stage4_ttl_inference.py",
+        "readable": true,
+        "sha256": "a37093caea4f1f12ba5983568f0d040c600f18b78fe34bdb16eb538e2ca87f97",
+        "size_bytes": 10510,
+        "status": "??"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "experiments/run_stage4_workload_correlation.py",
+        "readable": true,
+        "sha256": "0aa8da62778441081bd86dccd3d01727b02ed590a2fdf45a30881a64f5663fd7",
+        "size_bytes": 8868,
+        "status": "??"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn_api/services/__init__.py",
+        "readable": true,
+        "sha256": "73317ca8291a840daffa8374586e5fba9b9635ff8a1e4551f484bd434463416e",
+        "size_bytes": 2873,
+        "status": "??"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn_api/services/analytics.py",
+        "readable": true,
+        "sha256": "f0d0876dddf4963079419b3d00cb01dc846ea7f8fd10d33e5fe9211162ffcf29",
+        "size_bytes": 15186,
+        "status": "??"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn_api/services/data_loader.py",
+        "readable": true,
+        "sha256": "9869bd5b0bcbb1187997ed5725ede75cf41adc02fd5d3677d45942fe6d5a4e54",
+        "size_bytes": 18141,
+        "status": "??"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn_api/services/provenance.py",
+        "readable": true,
+        "sha256": "b9e356a2ed125db0c561fb4442e50c22280af40dd2ae0727bd5d34d83cc8c59c",
+        "size_bytes": 68828,
+        "status": "??"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn_api/services/simulation_service.py",
+        "readable": true,
+        "sha256": "249b07ebb94923bc0aa5ba032dc1604e34557f24663fb39eb24edfff6d2ef298",
+        "size_bytes": 16553,
+        "status": "??"
+      },
+      {
+        "error": null,
+        "exists": true,
+        "path": "src/dconn_api/stage4_data.py",
+        "readable": true,
+        "sha256": "25a09c5f373d17c9a2f7f12942cfc98d33c8402f8e7e8ce527114300309e4ecc",
+        "size_bytes": 14452,
+        "status": "??"
+      }
+    ]
+  },
+  "historical_metadata_gaps": [
+    "Exact generation timestamp and host fontconfig details are unrecorded beyond PNG Software chunk.",
+    "Original execution timestamp, original Git state, original host OS, and original dependency versions at generation time are unrecorded."
+  ],
+  "input_artifacts": [
+    {
+      "columns": [
+        "scenario",
+        "node_count",
+        "timing_jitter",
+        "attack",
+        "precision_mean",
+        "precision_std",
+        "recall_mean",
+        "recall_std",
+        "f1_mean",
+        "f1_std",
+        "seed_count"
+      ],
+      "error": null,
+      "exists": true,
+      "file_type": "csv",
+      "path": "results/correlation_study_summary.csv",
+      "readable": true,
+      "row_count": 72,
+      "sha256": "9be90b254856e2fad1467bade81fef3e34dbeb52a54ead2a46b333802be5f617",
+      "size_bytes": 6083,
+      "valid": true
+    },
+    {
+      "columns": [
+        "scenario",
+        "node_count",
+        "attack",
+        "precision_mean",
+        "precision_std",
+        "recall_mean",
+        "recall_std",
+        "f1_mean",
+        "f1_std",
+        "jaccard_mean",
+        "jaccard_std",
+        "seed_count"
+      ],
+      "error": null,
+      "exists": true,
+      "file_type": "csv",
+      "path": "results/graph_reconstruction_study_summary.csv",
+      "readable": true,
+      "row_count": 12,
+      "sha256": "f688381b666c1c9201235d4aea4b54e24ac385bf1205ea8a93fe1bc6e8029100",
+      "size_bytes": 830,
+      "valid": true
+    }
+  ],
+  "limitations": [
+    "Retrospective capture: manifests describe existing artifacts inspected after generation rather than live original execution hooks.",
+    "Filesystem modification times (st_mtime) are not used or claimed as historical experiment execution timestamps.",
+    "Current Git working tree is dirty or Git is unavailable; commit_sha alone does not establish reproduction (see source_tree_sha256).",
+    "Matplotlib PNG binary hashes depend on Matplotlib/FreeType/fontconfig versions and environment settings; verify plotted summary CSV hashes alongside figure dimensions."
+  ],
+  "reproducible_from_commit_only": false,
+  "schema_version": "dconn.provenance/v1",
+  "title": "Stage 1 Canonical Research Visualization Figures"
+}

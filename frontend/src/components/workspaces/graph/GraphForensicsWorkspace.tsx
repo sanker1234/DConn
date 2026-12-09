@@ -32,6 +32,8 @@ import type {
 import { SCENARIO_LABELS } from "../../../types/api";
 import { computePositionedNodes, formatCompactId } from "../../../utils/topologyLayout";
 import { validateSimulationConfig } from "../../../utils/validation";
+import { TTLForensicsPanel } from "./TTLForensicsPanel";
+import { useForensicCanvasControls } from "./useForensicCanvasControls";
 
 type EdgeFilterKind = "all" | "tp" | "fp" | "fn" | "inferred";
 
@@ -52,6 +54,83 @@ function pairKey(a: number, b: number): string {
 }
 
 export function GraphForensicsWorkspace() {
+  const graphAttackMode = useWorkbenchStore((s) => s.graphAttackMode);
+  const setGraphAttackMode = useWorkbenchStore((s) => s.setGraphAttackMode);
+  const graphCfg = useWorkbenchStore((s) => s.graphConfig);
+  const setGraphCfg = useWorkbenchStore((s) => s.setGraphConfig);
+  const ttlCfg = useWorkbenchStore((s) => s.ttlConfig);
+  const setTtlCfg = useWorkbenchStore((s) => s.setTtlConfig);
+
+  const handleSwitchAttackMode = (nextMode: "announcement_only" | "ttl_causality") => {
+    if (nextMode === graphAttackMode) return;
+    if (nextMode === "ttl_causality") {
+      // Carry shared network/timing parameters into TTL draft while keeping TTL-specific fields
+      setTtlCfg({
+        ...ttlCfg,
+        scenario: graphCfg.scenario,
+        node_count: Math.max(2, Math.min(100, graphCfg.node_count)),
+        seed: graphCfg.seed,
+        epoch: graphCfg.epoch,
+        ttl: graphCfg.ttl,
+        transmission_delay: graphCfg.transmission_delay,
+        timing_jitter: Math.min(graphCfg.timing_jitter, graphCfg.transmission_delay),
+        extra_edge_probability: graphCfg.extra_edge_probability,
+      });
+    } else {
+      setGraphCfg({
+        ...graphCfg,
+        scenario: ttlCfg.scenario,
+        node_count: ttlCfg.node_count,
+        seed: ttlCfg.seed,
+        epoch: ttlCfg.epoch,
+        ttl: ttlCfg.ttl,
+        transmission_delay: ttlCfg.transmission_delay,
+        timing_jitter: ttlCfg.timing_jitter,
+        extra_edge_probability: ttlCfg.extra_edge_probability,
+      });
+    }
+    setGraphAttackMode(nextMode);
+  };
+
+  return (
+    <div className="wb-workspace-fill wb-graph-workspace">
+      <div className="wb-attack-mode-bar">
+        <div className="wb-attack-mode-left">
+          <span className="wb-attack-mode-label">GRAPH ATTACK MODE</span>
+          <div className="wb-pill-toggle-group" role="group" aria-label="Graph Attack Mode">
+            <button
+              type="button"
+              className={`wb-btn ${graphAttackMode === "announcement_only" ? "is-active" : ""}`}
+              onClick={() => handleSwitchAttackMode("announcement_only")}
+            >
+              Announcement-Only — Stage 1
+            </button>
+            <button
+              type="button"
+              className={`wb-btn ${graphAttackMode === "ttl_causality" ? "is-active" : ""}`}
+              onClick={() => handleSwitchAttackMode("ttl_causality")}
+            >
+              TTL-Causality — Stage 3
+            </button>
+          </div>
+        </div>
+        <span className="wb-attack-mode-note">
+          {graphAttackMode === "announcement_only"
+            ? "Explicit neighbours[] via POST /api/v1/simulations"
+            : "Passive causal P(v) via POST /api/v1/ttl-inference"}
+        </span>
+      </div>
+
+      {graphAttackMode === "ttl_causality" ? (
+        <TTLForensicsPanel />
+      ) : (
+        <AnnouncementOnlyForensicsPanel />
+      )}
+    </div>
+  );
+}
+
+function AnnouncementOnlyForensicsPanel() {
   const perspective = useWorkbenchStore((s) => s.perspective);
   const storedCfg = useWorkbenchStore((s) => s.graphConfig);
   const setStoredCfg = useWorkbenchStore((s) => s.setGraphConfig);
@@ -68,14 +147,23 @@ export function GraphForensicsWorkspace() {
   const [showFn, setShowFn] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [leftTab, setLeftTab] = useState<"edges" | "nodes">("edges");
-  const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [dragState, setDragState] = useState<{
-    startX: number;
-    startY: number;
-    origX: number;
-    origY: number;
-  } | null>(null);
+  const {
+    wrapRef,
+    zoom,
+    pan,
+    zoomPercent,
+    hoveredNodeKey,
+    setHoveredNodeKey,
+    hoveredEdgeKey,
+    setHoveredEdgeKey,
+    zoomIn,
+    zoomOut,
+    resetView,
+    onPointerDown,
+    onPointerMove,
+    endDrag,
+    onInteractiveKeyDown,
+  } = useForensicCanvasControls();
 
   const errors = useMemo(() => validateSimulationConfig(draft), [draft]);
   const isObserver = perspective === "observer";
@@ -278,7 +366,7 @@ export function GraphForensicsWorkspace() {
   const queryError = (createSimQuery.error ?? simDataQuery.error) as Error | null;
 
   return (
-    <div className="wb-workspace-fill">
+    <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
       {/* Top Forensic Toolbar */}
       <div className="wb-exp-param-strip">
         <div className="wb-exp-param-row">
@@ -416,7 +504,7 @@ export function GraphForensicsWorkspace() {
                   checked={showTp}
                   onChange={(e) => setShowTp(e.target.checked)}
                 />
-                <span style={{ color: "#7cc0a5" }}>TP (Correct)</span>
+                <span style={{ color: "var(--accent-secondary-text)" }}>TP (Correct)</span>
               </label>
               <label className="wb-field">
                 <input
@@ -424,7 +512,7 @@ export function GraphForensicsWorkspace() {
                   checked={showFp}
                   onChange={(e) => setShowFp(e.target.checked)}
                 />
-                <span style={{ color: "#e4a399" }}>FP (False Inference)</span>
+                <span style={{ color: "var(--danger-text)" }}>FP (False Inference)</span>
               </label>
               <label className="wb-field">
                 <input
@@ -432,11 +520,11 @@ export function GraphForensicsWorkspace() {
                   checked={showFn}
                   onChange={(e) => setShowFn(e.target.checked)}
                 />
-                <span style={{ color: "#e4bc80" }}>FN (Missed Truth)</span>
+                <span style={{ color: "var(--warning-text)" }}>FN (Missed Truth)</span>
               </label>
             </div>
           ) : (
-            <div className="mono" style={{ fontSize: 10.5, color: "#9aa3b2" }}>
+            <div className="mono" style={{ fontSize: 10.5, color: "var(--text-secondary)" }}>
               Disclosure Mode:{" "}
               <strong>{obsData?.telemetry.disclosure_mode ?? "..."}</strong>
             </div>
@@ -492,8 +580,8 @@ export function GraphForensicsWorkspace() {
                   display: "flex",
                   gap: 3,
                   padding: "5px 6px",
-                  borderBottom: "1px solid #282e3a",
-                  background: "#14171d",
+                  borderBottom: "1px solid var(--border)",
+                  background: "var(--bg-subtle)",
                 }}
               >
                 {(["all", "tp", "fp", "fn"] as EdgeFilterKind[]).map((f) => (
@@ -573,72 +661,110 @@ export function GraphForensicsWorkspace() {
           {/* Center Canvas + B0-B3 Graph Comparison */}
           <Panel defaultSize={50} minSize={34} className="wb-id-left-panel">
             <PanelGroup direction="vertical" autoSaveId="dconn-graph-vsplit-v1">
-              <Panel defaultSize={66} minSize={35} className="wb-panel" style={{ border: "none" }}>
+              <Panel defaultSize={61} minSize={35} className="wb-panel" style={{ border: "none" }}>
                 <div className="wb-panel-head">
-                  <span className="wb-panel-title">
-                    <GitCompare size={12} style={{ marginRight: 6, verticalAlign: "middle" }} />
-                    SIERRA Link-Analysis Canvas ({storedCfg.scenario} · N={storedCfg.node_count} ·
-                    Ep {storedCfg.epoch})
-                  </span>
+                  <div className="wb-toolbar-group" style={{ gap: 6 }}>
+                    <span className="wb-panel-title">
+                      <GitCompare size={12} style={{ marginRight: 6, verticalAlign: "middle" }} />
+                      Announcement Reconstruction Canvas ({storedCfg.scenario} · N={storedCfg.node_count} ·
+                      Ep {storedCfg.epoch})
+                    </span>
+                    <span className={`wb-scope-tag ${isObserver ? "is-obs" : "is-eval"}`}>
+                      {isObserver ? "Observer" : "Evaluator"}
+                    </span>
+                  </div>
                   <div className="wb-toolbar-group" style={{ gap: 4 }}>
+                    <span className="wb-pill mono" aria-label="Canvas zoom level">
+                      {zoomPercent}%
+                    </span>
                     <button
                       type="button"
                       className="wb-btn"
-                      onClick={() => setZoom((z) => Math.min(2.6, Number((z + 0.2).toFixed(2))))}
+                      onClick={zoomIn}
                       title="Zoom in"
+                      aria-label="Zoom in"
                     >
                       <ZoomIn size={11} />
                     </button>
                     <button
                       type="button"
                       className="wb-btn"
-                      onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.2).toFixed(2))))}
+                      onClick={zoomOut}
                       title="Zoom out"
+                      aria-label="Zoom out"
                     >
                       <ZoomOut size={11} />
                     </button>
                     <button
                       type="button"
                       className="wb-btn"
-                      onClick={() => {
-                        setZoom(1);
-                        setPan({ x: 0, y: 0 });
-                      }}
+                      onClick={resetView}
                       title="Reset view"
+                      aria-label="Reset view"
                     >
                       <Maximize2 size={11} />
                     </button>
                   </div>
                 </div>
 
-                <div
-                  className="wb-forensic-canvas-wrap"
-                  onPointerDown={(ev) => {
-                    if ((ev.target as HTMLElement).closest("[data-interactive='true']")) return;
-                    setDragState({
-                      startX: ev.clientX,
-                      startY: ev.clientY,
-                      origX: pan.x,
-                      origY: pan.y,
-                    });
-                  }}
-                  onPointerMove={(ev) => {
-                    if (!dragState) return;
-                    setPan({
-                      x: dragState.origX + (ev.clientX - dragState.startX),
-                      y: dragState.origY + (ev.clientY - dragState.startY),
-                    });
-                  }}
-                  onPointerUp={() => setDragState(null)}
-                  onPointerLeave={() => setDragState(null)}
-                >
-                  {isObserver && (storedCfg.scenario === "B2" || storedCfg.scenario === "B3") ? (
-                    <div className="wb-canvas-banner mono">
-                      Observer View ({storedCfg.scenario}): 0 inferred edges — restricted disclosure
-                      withholds neighbour lists while nodes still transmit observable bursts.
-                    </div>
-                  ) : null}
+                {/* Non-overlapping visual legend & restricted-disclosure notice */}
+                <div className="wb-forensic-legend" aria-label="Announcement graph legend">
+                  <div className="wb-forensic-legend-items">
+                    {isObserver ? (
+                      <>
+                        <span>
+                          <i className="wb-leg-line" style={{ background: "#356AE6" }} />
+                          Inferred Link ({visibleCanvasEdges.length})
+                        </span>
+                        <span>
+                          <i className="wb-leg-line" style={{ background: "#B45309", height: 2.5 }} />
+                          Selected
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span>
+                          <i className="wb-leg-line" style={{ background: "#168B83" }} />
+                          TP
+                        </span>
+                        <span>
+                          <i className="wb-leg-line is-dashed" style={{ borderColor: "#D34C55" }} />
+                          FP
+                        </span>
+                        <span>
+                          <i className="wb-leg-line is-dashed" style={{ borderColor: "#C58A35" }} />
+                          FN
+                        </span>
+                        <span>
+                          <i className="wb-leg-line" style={{ background: "#356AE6" }} />
+                          Truth Link
+                        </span>
+                        <span>
+                          <i className="wb-leg-line" style={{ background: "#B45309", height: 2.5 }} />
+                          Selected
+                        </span>
+                        <span>
+                          <i className="wb-leg-box" style={{ borderColor: "#168B83" }} />
+                          Source (n0)
+                        </span>
+                      </>
+                    )}
+                  </div>
+                  <span style={{ color: "var(--text-muted)" }}>
+                    {isObserver && (storedCfg.scenario === "B2" || storedCfg.scenario === "B3")
+                      ? `Observer (${storedCfg.scenario}): 0 inferred edges — neighbour lists withheld`
+                      : "Announcement neighbour-list graph"}
+                  </span>
+                </div>
 
+                <div
+                  ref={wrapRef}
+                  className="wb-forensic-canvas-wrap"
+                  onPointerDown={onPointerDown}
+                  onPointerMove={onPointerMove}
+                  onPointerUp={endDrag}
+                  onPointerLeave={endDrag}
+                >
                   <svg
                     viewBox={`0 0 ${SVG_W} ${SVG_H}`}
                     className="wb-forensic-svg"
@@ -652,7 +778,7 @@ export function GraphForensicsWorkspace() {
                         height="28"
                         patternUnits="userSpaceOnUse"
                       >
-                        <circle cx="1" cy="1" r="0.9" fill="#232934" />
+                        <circle cx="1" cy="1" r="0.85" fill="#CBD5E1" opacity="0.65" />
                       </pattern>
                     </defs>
                     <rect width={SVG_W} height={SVG_H} fill="url(#dconnForensicGrid)" />
@@ -671,29 +797,46 @@ export function GraphForensicsWorkspace() {
                         const y2 = PAD_Y + b.y2d * (SVG_H - PAD_Y * 2);
 
                         const isSelected = selectedEdgeKey === e.key;
+                        const isHovered = hoveredEdgeKey === e.key;
                         const isIncident =
                           selectedNodeKey !== null &&
                           (e.u === selectedNodeKey || e.v === selectedNodeKey);
                         const dimmed =
                           (selectedEdgeKey !== null && !isSelected) ||
-                          (selectedNodeKey !== null && !isIncident);
+                          (selectedNodeKey !== null && !isIncident && !isHovered);
+
+                        const baseStroke =
+                          e.status === "tp"
+                            ? "#168B83"
+                            : e.status === "fp"
+                              ? "#D34C55"
+                              : e.status === "fn"
+                                ? "#C58A35"
+                                : "#356AE6";
 
                         const stroke = isSelected
-                          ? "#f0c98a"
-                          : e.status === "tp"
-                            ? "#4a9a7e"
-                            : e.status === "fp"
-                              ? "#b85c5c"
-                              : e.status === "fn"
-                                ? "#c7934b"
-                                : "#5b82a6";
+                          ? "#B45309"
+                          : isHovered
+                            ? "#172033"
+                            : baseStroke;
+
+                        const dashArray =
+                          e.status === "fp" ? "4 3" : e.status === "fn" ? "5 3" : undefined;
+
+                        const edgeLabel = `${isObserver ? formatCompactId(a.visibleId, "label") : `node-${e.u}`} to ${isObserver ? formatCompactId(b.visibleId, "label") : `node-${e.v}`} (${e.status})`;
 
                         return (
                           <g
                             key={e.key}
                             data-interactive="true"
+                            tabIndex={0}
+                            role="button"
+                            aria-label={`Select edge ${edgeLabel}`}
                             style={{ cursor: "pointer" }}
                             onClick={() => setSelectedEdge([e.u, e.v])}
+                            onKeyDown={(ev) => onInteractiveKeyDown(ev, () => setSelectedEdge([e.u, e.v]))}
+                            onPointerEnter={() => setHoveredEdgeKey(e.key)}
+                            onPointerLeave={() => setHoveredEdgeKey((k) => (k === e.key ? null : k))}
                           >
                             <line
                               x1={x1}
@@ -701,17 +844,29 @@ export function GraphForensicsWorkspace() {
                               x2={x2}
                               y2={y2}
                               stroke="transparent"
-                              strokeWidth={12}
+                              strokeWidth={14}
                             />
+                            {(isSelected || isHovered) && (
+                              <line
+                                x1={x1}
+                                y1={y1}
+                                x2={x2}
+                                y2={y2}
+                                stroke={isSelected ? "rgba(180, 83, 9, 0.22)" : "rgba(53, 106, 230, 0.16)"}
+                                strokeWidth={6.5}
+                                strokeLinecap="round"
+                              />
+                            )}
                             <line
                               x1={x1}
                               y1={y1}
                               x2={x2}
                               y2={y2}
                               stroke={stroke}
-                              strokeWidth={isSelected || isIncident ? 2.6 : e.status === "fn" ? 1.5 : 1.9}
-                              strokeOpacity={dimmed ? 0.2 : isSelected ? 1 : 0.85}
-                              strokeDasharray={e.status === "fn" ? "5 3" : undefined}
+                              strokeWidth={isSelected || isHovered || isIncident ? 2.7 : e.status === "fn" ? 1.55 : 1.95}
+                              strokeOpacity={dimmed ? 0.22 : isSelected || isHovered ? 1 : 0.86}
+                              strokeDasharray={dashArray}
+                              strokeLinecap="round"
                             >
                               <title>{`${e.u} <-> ${e.v} [${e.status.toUpperCase()}]`}</title>
                             </line>
@@ -719,16 +874,17 @@ export function GraphForensicsWorkspace() {
                         );
                       })}
 
-                      {/* SIERRA-inspired Structured Entity Capsules */}
+                      {/* Light Studio Entity Capsules */}
                       {positionedNodes.map((n) => {
                         const cx = PAD_X + n.x2d * (SVG_W - PAD_X * 2);
                         const cy = PAD_Y + n.y2d * (SVG_H - PAD_Y * 2);
                         const isSelNode = selectedNodeKey === n.key;
+                        const isHoveredNode = hoveredNodeKey === n.key;
                         const isEdgeEndpoint =
                           selectedEdge !== null &&
                           (selectedEdge[0] === n.key || selectedEdge[1] === n.key);
-                        const boxW = 72;
-                        const boxH = 26;
+                        const boxW = 74;
+                        const boxH = 28;
                         const titleText = isObserver
                           ? formatCompactId(n.visibleId, "label")
                           : `node-${n.key}`;
@@ -736,37 +892,51 @@ export function GraphForensicsWorkspace() {
                           ? `tx:${n.txCount}`
                           : `deg:${(n.rawEvaluator as EvaluatorNode | undefined)?.degree ?? 0} tx:${n.txCount}`;
 
+                        const cardFill = isSelNode
+                          ? "#FFF8EC"
+                          : isHoveredNode || isEdgeEndpoint
+                            ? "#F0F6FF"
+                            : "#FFFFFF";
+                        const cardStroke =
+                          isSelNode || isEdgeEndpoint
+                            ? "#B45309"
+                            : isHoveredNode
+                              ? "#356AE6"
+                              : n.key === 0 && !isObserver
+                                ? "#168B83"
+                                : "#CBD5E1";
+
                         return (
                           <g
                             key={n.key}
                             data-interactive="true"
+                            tabIndex={0}
+                            role="button"
+                            aria-label={`Select node ${titleText} (${subText})`}
                             style={{ cursor: "pointer" }}
                             onClick={() => setSelectedNodeKey(n.key)}
+                            onKeyDown={(ev) => onInteractiveKeyDown(ev, () => setSelectedNodeKey(n.key))}
+                            onPointerEnter={() => setHoveredNodeKey(n.key)}
+                            onPointerLeave={() => setHoveredNodeKey((k) => (k === n.key ? null : k))}
                           >
                             <rect
                               x={cx - boxW / 2}
                               y={cy - boxH / 2}
                               width={boxW}
                               height={boxH}
-                              rx={3}
-                              fill={isSelNode ? "#282218" : "#171b22"}
-                              stroke={
-                                isSelNode || isEdgeEndpoint
-                                  ? "#c7934b"
-                                  : n.key === 0 && !isObserver
-                                    ? "#4a9a7e"
-                                    : "#394252"
-                              }
-                              strokeWidth={isSelNode || isEdgeEndpoint ? 1.8 : 1.1}
+                              rx={4}
+                              fill={cardFill}
+                              stroke={cardStroke}
+                              strokeWidth={isSelNode || isEdgeEndpoint || isHoveredNode ? 1.9 : 1.2}
                             />
                             <text
                               x={cx}
-                              y={cy - 1}
+                              y={cy - 1.5}
                               textAnchor="middle"
-                              fill="#d6dce6"
+                              fill="#172033"
                               fontSize="9.5"
                               fontWeight={600}
-                              fontFamily="IBM Plex Mono, monospace"
+                              fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
                             >
                               {titleText}
                             </text>
@@ -774,9 +944,9 @@ export function GraphForensicsWorkspace() {
                               x={cx}
                               y={cy + 9.5}
                               textAnchor="middle"
-                              fill="#8993a4"
+                              fill="#64748B"
                               fontSize="8"
-                              fontFamily="IBM Plex Mono, monospace"
+                              fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
                             >
                               {subText}
                             </text>
@@ -791,7 +961,7 @@ export function GraphForensicsWorkspace() {
               <PanelResizeHandle className="wb-resize-handle-h" />
 
               {/* Bottom Center: B0-B3 Scenario Graph Reconstruction Comparison */}
-              <Panel defaultSize={34} minSize={20} className="wb-console-shell">
+              <Panel defaultSize={39} minSize={24} className="wb-console-shell">
                 <div className="wb-panel-head">
                   <span className="wb-panel-title">
                     B0–B3 Graph Disclosure Matrix (N={storedCfg.node_count}, Seed={storedCfg.seed},
@@ -1071,12 +1241,49 @@ export function GraphForensicsWorkspace() {
                   </div>
 
                   {edgeAnnouncementProof.annA ? (
-                    <div className="wb-note">
-                      <strong>Endpoint A Ann.:</strong>{" "}
-                      <span className="mono">
-                        {JSON.stringify(edgeAnnouncementProof.annA)}
-                      </span>
-                    </div>
+                    <>
+                      <div className="wb-tree-group-label" style={{ paddingLeft: 0, marginTop: 8 }}>
+                        ENDPOINT A ANNOUNCEMENT RECORD
+                      </div>
+                      <div className="wb-kv-row">
+                        <span className="wb-kv-k">Broadcast Identity</span>
+                        <span
+                          className="wb-kv-v"
+                          title={String((edgeAnnouncementProof.annA as { identity?: unknown }).identity ?? "")}
+                        >
+                          {formatCompactId(
+                            String((edgeAnnouncementProof.annA as { identity?: unknown }).identity ?? ""),
+                            "list",
+                          )}
+                        </span>
+                      </div>
+                      <div className="wb-kv-row">
+                        <span className="wb-kv-k">Announcement Epoch</span>
+                        <span className="wb-kv-v">
+                          {String((edgeAnnouncementProof.annA as { epoch?: unknown }).epoch ?? "—")}
+                        </span>
+                      </div>
+                      <div className="wb-kv-row">
+                        <span className="wb-kv-k">Disclosed Neighbours</span>
+                        <span className="wb-kv-v">
+                          {Array.isArray((edgeAnnouncementProof.annA as { neighbours?: unknown }).neighbours)
+                            ? `${((edgeAnnouncementProof.annA as { neighbours: unknown[] }).neighbours).length} IDs`
+                            : "Omitted (token mode)"}
+                        </span>
+                      </div>
+                      {Array.isArray((edgeAnnouncementProof.annA as { neighbours?: unknown }).neighbours) &&
+                      (edgeAnnouncementProof.annA as { neighbours: unknown[] }).neighbours.length > 0 ? (
+                        <div className="wb-chip-wrap" style={{ marginTop: 4 }}>
+                          {(edgeAnnouncementProof.annA as { neighbours: unknown[] }).neighbours.map(
+                            (nb, idx) => (
+                              <span key={`nb-${idx}`} className="wb-pill mono" title={String(nb)}>
+                                {formatCompactId(String(nb), "label")}
+                              </span>
+                            ),
+                          )}
+                        </div>
+                      ) : null}
+                    </>
                   ) : null}
 
                   <div className="wb-note" style={{ marginTop: 6 }}>

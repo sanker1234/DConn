@@ -42,7 +42,7 @@ export function ObjectNavigator({ data }: ObjectNavigatorProps) {
                   onClick={() => selectNode(n.slot)}
                 >
                   <span>{formatCompactId(n.visible_id, "list")}</span>
-                  <span style={{ color: "#707989", flexShrink: 0 }}>{n.tx_count}tx</span>
+                  <span style={{ color: "var(--text-muted)", flexShrink: 0 }}>{n.tx_count}tx</span>
                 </button>
               ))}
             </div>
@@ -74,7 +74,7 @@ export function ObjectNavigator({ data }: ObjectNavigatorProps) {
                         {formatCompactId(nu?.visible_id ?? String(u), "label")} ↔{" "}
                         {formatCompactId(nv?.visible_id ?? String(v), "label")}
                       </span>
-                      <span style={{ color: "#5b82a6" }}>inf</span>
+                      <span style={{ color: "var(--accent-primary-text)" }}>inf</span>
                     </button>
                   );
                 })
@@ -105,7 +105,7 @@ export function ObjectNavigator({ data }: ObjectNavigatorProps) {
                     onClick={() => selectNode(n.id)}
                   >
                     <span>node-{n.id}</span>
-                    <span style={{ color: "#707989" }}>
+                    <span style={{ color: "var(--text-muted)" }}>
                       {role} · d={n.degree}
                     </span>
                   </button>
@@ -121,10 +121,10 @@ export function ObjectNavigator({ data }: ObjectNavigatorProps) {
                 const ek = `${Math.min(ec.u, ec.v)}-${Math.max(ec.u, ec.v)}`;
                 const badgeColor =
                   ec.status === "tp"
-                    ? "#4a9a7e"
+                    ? "var(--accent-secondary-text)"
                     : ec.status === "fp"
-                    ? "#b85c5c"
-                    : "#747d8c";
+                    ? "var(--danger-text)"
+                    : "var(--text-muted)";
                 return (
                   <button
                     key={`nav-ev-e-${ek}`}

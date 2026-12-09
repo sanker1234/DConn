@@ -150,7 +150,7 @@ export function MeshViewport({ data, timelineMax }: MeshViewportProps) {
           {hovered.kind === "node" ? (
             isObserver ? (
               <>
-                <div style={{ color: "#a9c6e2", fontWeight: 600 }}>
+                <div style={{ color: "var(--accent-primary-text)", fontWeight: 600 }}>
                   Observer-Visible Sender
                 </div>
                 <div>ID: {hovered.node.visibleId}</div>
@@ -158,7 +158,7 @@ export function MeshViewport({ data, timelineMax }: MeshViewportProps) {
               </>
             ) : (
               <>
-                <div style={{ color: "#e4bc80", fontWeight: 600 }}>
+                <div style={{ color: "var(--warning-text)", fontWeight: 600 }}>
                   node-{hovered.node.key} (Evaluator)
                 </div>
                 <div>Visible: {formatCompactId(hovered.node.visibleId, "list")}</div>
@@ -176,7 +176,7 @@ export function MeshViewport({ data, timelineMax }: MeshViewportProps) {
             )
           ) : isObserver ? (
             <>
-              <div style={{ color: "#a9c6e2", fontWeight: 600 }}>Observer-Inferred Link</div>
+              <div style={{ color: "var(--accent-primary-text)", fontWeight: 600 }}>Observer-Inferred Link</div>
               <div>
                 {formatCompactId(hovered.p1.visibleId, "list")} ↔{" "}
                 {formatCompactId(hovered.p2.visibleId, "list")}
@@ -185,7 +185,7 @@ export function MeshViewport({ data, timelineMax }: MeshViewportProps) {
             </>
           ) : (
             <>
-              <div style={{ color: "#e4bc80", fontWeight: 600 }}>
+              <div style={{ color: "var(--warning-text)", fontWeight: 600 }}>
                 node-{hovered.edge.u} ↔ node-{hovered.edge.v}
               </div>
               <div>Status: {hovered.edge.kind.toUpperCase()}</div>
@@ -242,60 +242,60 @@ export function MeshViewport({ data, timelineMax }: MeshViewportProps) {
           {isObserver ? (
             <>
               <span>
-                <i className="wb-leg-dot" style={{ background: "#7c8696" }} />
+                <i className="wb-leg-dot" style={{ background: "#64748B" }} />
                 Observed sender
               </span>
               <span>
-                <i className="wb-leg-dot" style={{ background: "#7399bd" }} />
+                <i className="wb-leg-dot" style={{ background: "#356AE6" }} />
                 Active TX
               </span>
               <span>
-                <i className="wb-leg-line" style={{ background: "#5b82a6" }} />
+                <i className="wb-leg-line" style={{ background: "#4C78D4" }} />
                 Inferred link ({data.inferred_edges.length})
               </span>
               <span>
-                <i className="wb-leg-dot" style={{ background: "#c7934b" }} />
+                <i className="wb-leg-dot" style={{ background: "#C58A35" }} />
                 Selected
               </span>
             </>
           ) : (
             <>
               <span>
-                <i className="wb-leg-dot" style={{ background: "#4a9a7e" }} />
+                <i className="wb-leg-dot" style={{ background: "#168B83" }} />
                 Source
               </span>
               <span>
-                <i className="wb-leg-dot" style={{ background: "#5b82a6" }} />
+                <i className="wb-leg-dot" style={{ background: "#356AE6" }} />
                 Relay
               </span>
               <span>
-                <i className="wb-leg-dot" style={{ background: "#474f5e" }} />
+                <i className="wb-leg-dot" style={{ background: "#94A3B8" }} />
                 Unreached
               </span>
               {data.perspective === "evaluator_overlay" ? (
                 <>
                   <span>
-                    <i className="wb-leg-line" style={{ background: "#4a9a7e" }} />
+                    <i className="wb-leg-line" style={{ background: "#168B83" }} />
                     TP
                   </span>
                   <span>
-                    <i className="wb-leg-line" style={{ background: "#b85c5c" }} />
+                    <i className="wb-leg-line" style={{ background: "#D34C55" }} />
                     FP
                   </span>
                   <span>
-                    <i className="wb-leg-line" style={{ background: "#656e7d" }} />
+                    <i className="wb-leg-line" style={{ background: "#C58A35" }} />
                     FN (dashed)
                   </span>
                 </>
               ) : (
                 <span>
-                  <i className="wb-leg-line" style={{ background: "#6d7685" }} />
+                  <i className="wb-leg-line" style={{ background: "#94A3B8" }} />
                   Truth link
                 </span>
               )}
             </>
           )}
-          <span style={{ color: "#707989", marginLeft: 6 }}>| {elevationText}</span>
+          <span style={{ color: "var(--text-muted)", marginLeft: 6 }}>| {elevationText}</span>
         </div>
       </div>
     </div>

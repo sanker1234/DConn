@@ -50,9 +50,9 @@ export function SimulationToolbar({
             step={2}
             value={config.node_count}
             onChange={(e) => updateConfig({ node_count: Number(e.target.value) })}
-            style={{ width: 92, accentColor: "#5b82a6" }}
+            style={{ width: 92, accentColor: "var(--accent-primary)" }}
           />
-          <span className="mono" style={{ minWidth: 24, color: "#d6dce6" }}>
+          <span className="mono" style={{ minWidth: 24, color: "var(--text)" }}>
             {config.node_count}
           </span>
         </label>

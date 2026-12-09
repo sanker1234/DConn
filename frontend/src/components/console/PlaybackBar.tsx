@@ -145,13 +145,13 @@ export function PlaybackBar({ data, timelineMax }: PlaybackBarProps) {
       </div>
 
       <div className="mono" style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 10.5 }}>
-        <span style={{ color: "#d6dce6", fontWeight: 600 }}>
+        <span style={{ color: "var(--text)", fontWeight: 600 }}>
           Sim Time: {simTime.toFixed(4)} u
         </span>
-        <span style={{ color: "#8a93a3" }}>
+        <span style={{ color: "var(--text-dim)" }}>
           Done: {counts.done} · Act: {counts.active} · Wait: {counts.pending}
         </span>
-        <span style={{ color: "#707989", fontSize: 9.5 }}>
+        <span style={{ color: "var(--text-muted)", fontSize: 9.5 }}>
           Trace replay != physical BLE timing
         </span>
       </div>

@@ -16,12 +16,29 @@ import type {
   ScopedComparisonResponse,
   ScopedIdentityInvestigationResponse,
   ScopedSimulationResponse,
+  ScopedTTLInferenceResponse,
   SimulationConfig,
   SimulationCreatedResponse,
+  Stage4DatasetInfo,
+  Stage4DatasetKey,
+  Stage4DatasetQueryResponse,
+  Stage4FigureInfo,
+  TTLInferenceConfig,
+  TTLInferenceCreatedResponse,
   TimingSweepConfig,
   TimingSweepCreatedResponse,
   TimingSweepResponse,
 } from "../types/api";
+
+export class ApiHttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiHttpError";
+    this.status = status;
+  }
+}
 
 async function parseJsonOrThrow<T>(res: Response): Promise<T> {
   if (!res.ok) {
@@ -42,7 +59,7 @@ async function parseJsonOrThrow<T>(res: Response): Promise<T> {
     } catch {
       // ignore non-JSON error body
     }
-    throw new Error(detail);
+    throw new ApiHttpError(res.status, detail);
   }
   return (await res.json()) as T;
 }
@@ -143,6 +160,52 @@ export async function fetchDataset<TRow = Record<string, unknown>>(
   return parseJsonOrThrow<DatasetQueryResponse<TRow>>(res);
 }
 
+export async function fetchStage4Datasets(): Promise<Stage4DatasetInfo[]> {
+  const res = await fetch("/api/v1/stage4/datasets");
+  const body = await parseJsonOrThrow<{ datasets: Stage4DatasetInfo[] }>(res);
+  return body.datasets;
+}
+
+export async function fetchStage4Dataset<TRow = Record<string, unknown>>(
+  datasetKey: Stage4DatasetKey,
+  filters?: {
+    scenario?: string;
+    node_count?: number;
+    workload_regime?: string;
+    attack?: string;
+    attack_method?: string;
+    inference_mode?: string;
+    evaluation_target?: string;
+    timing_jitter?: number;
+    num_messages?: number;
+    seed?: number;
+  },
+): Promise<Stage4DatasetQueryResponse<TRow>> {
+  const params = new URLSearchParams();
+  if (filters?.scenario) params.set("scenario", filters.scenario);
+  if (filters?.node_count !== undefined) params.set("node_count", String(filters.node_count));
+  if (filters?.workload_regime) params.set("workload_regime", filters.workload_regime);
+  if (filters?.attack) params.set("attack", filters.attack);
+  if (filters?.attack_method) params.set("attack_method", filters.attack_method);
+  if (filters?.inference_mode) params.set("inference_mode", filters.inference_mode);
+  if (filters?.evaluation_target) params.set("evaluation_target", filters.evaluation_target);
+  if (filters?.timing_jitter !== undefined)
+    params.set("timing_jitter", String(filters.timing_jitter));
+  if (filters?.num_messages !== undefined) params.set("num_messages", String(filters.num_messages));
+  if (filters?.seed !== undefined) params.set("seed", String(filters.seed));
+  const qs = params.toString();
+  const res = await fetch(
+    `/api/v1/stage4/datasets/${encodeURIComponent(datasetKey)}${qs ? `?${qs}` : ""}`,
+  );
+  return parseJsonOrThrow<Stage4DatasetQueryResponse<TRow>>(res);
+}
+
+export async function fetchStage4Figures(): Promise<Stage4FigureInfo[]> {
+  const res = await fetch("/api/v1/stage4/figures");
+  const body = await parseJsonOrThrow<{ figures: Stage4FigureInfo[] }>(res);
+  return body.figures;
+}
+
 export async function fetchAnalyticsSummary(params?: {
   node_count?: number;
   timing_jitter?: number;
@@ -200,4 +263,30 @@ export async function createTimingSweep(
 export async function fetchTimingSweep(sweepId: string): Promise<TimingSweepResponse> {
   const res = await fetch(`/api/v1/timing/sweeps/${encodeURIComponent(sweepId)}`);
   return parseJsonOrThrow<TimingSweepResponse>(res);
+}
+
+export async function createTTLInference(
+  config: TTLInferenceConfig,
+): Promise<TTLInferenceCreatedResponse> {
+  const res = await fetch("/api/v1/ttl-inference", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(config),
+  });
+  return parseJsonOrThrow<TTLInferenceCreatedResponse>(res);
+}
+
+export async function fetchTTLInference(
+  inferenceId: string,
+  perspective: Perspective,
+  selectedEdge?: [number, number] | null,
+): Promise<ScopedTTLInferenceResponse> {
+  const params = new URLSearchParams({ perspective });
+  if (selectedEdge) {
+    params.set("selected_edge", `${selectedEdge[0]},${selectedEdge[1]}`);
+  }
+  const res = await fetch(
+    `/api/v1/ttl-inference/${encodeURIComponent(inferenceId)}?${params.toString()}`,
+  );
+  return parseJsonOrThrow<ScopedTTLInferenceResponse>(res);
 }

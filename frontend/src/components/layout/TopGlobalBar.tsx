@@ -51,7 +51,7 @@ export function TopGlobalBar({ health, healthError }: TopGlobalBarProps) {
             <Icon size={12} />
             <span>{label}</span>
             {stageTag ? (
-              <span style={{ fontSize: 9, color: "#707989" }}>[{stageTag}]</span>
+              <span style={{ fontSize: 9, color: "var(--text-muted)" }}>[{stageTag}]</span>
             ) : null}
           </button>
         ))}

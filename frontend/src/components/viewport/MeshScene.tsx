@@ -32,11 +32,11 @@ interface MeshSceneProps {
 }
 
 const EDGE_COLORS: Record<RenderedEdge["kind"], string> = {
-  inferred: "#5b82a6",
-  truth: "#6d7685",
-  tp: "#4a9a7e",
-  fp: "#b85c5c",
-  fn: "#656e7d",
+  inferred: "#4C78D4",
+  truth: "#94A3B8",
+  tp: "#168B83",
+  fp: "#D34C55",
+  fn: "#C58A35",
 };
 
 function nodeColor(
@@ -46,16 +46,16 @@ function nodeColor(
   simTime: number,
 ): string {
   if (isObserver) {
-    return isActiveSender ? "#7399bd" : "#7c8696";
+    return isActiveSender ? "#356AE6" : "#64748B";
   }
   const ev = node.rawEvaluator;
-  if (!ev) return "#7c8696";
-  if (ev.id === 0) return "#4a9a7e";
+  if (!ev) return "#64748B";
+  if (ev.id === 0) return "#168B83";
   const reached =
     ev.delivered && (ev.delivery_time === null || simTime >= ev.delivery_time - 1e-6);
-  if (reached && ev.tx_count > 0) return "#5b82a6";
-  if (reached) return "#4b6d8f";
-  return "#474f5e";
+  if (reached && ev.tx_count > 0) return "#356AE6";
+  if (reached) return "#2A6F97";
+  return "#94A3B8";
 }
 
 function ClickableEdge({
@@ -88,7 +88,7 @@ function ClickableEdge({
     return { mid, len, quat };
   }, [p1.wx, p1.wy, p1.wz, p2.wx, p2.wy, p2.wz]);
 
-  const color = selected ? "#c7934b" : hovered ? "#d6dce6" : EDGE_COLORS[edge.kind];
+  const color = selected ? "#C58A35" : hovered ? "#172033" : EDGE_COLORS[edge.kind];
   const dashed = (edge.kind === "fp" || edge.kind === "fn") && !selected;
 
   return (
@@ -100,26 +100,26 @@ function ClickableEdge({
         ]}
         color={color}
         lineWidth={
-          selected ? 3.2 : hovered ? 2.5 : edge.kind === "truth" || edge.kind === "fn" ? 1.2 : 1.75
+          selected ? 3.2 : hovered ? 2.6 : edge.kind === "truth" || edge.kind === "fn" ? 1.3 : 1.75
         }
         dashed={dashed}
         dashSize={0.24}
         gapSize={0.14}
         transparent
         opacity={
-          selected || hovered ? 1 : edge.kind === "fn" || edge.kind === "truth" ? 0.62 : 0.88
+          selected || hovered ? 1 : edge.kind === "truth" ? 0.62 : edge.kind === "fn" ? 0.78 : 0.85
         }
       />
 
       {selected && (
         <>
           <mesh position={[p1.wx, p1.wy + 0.01, p1.wz]} rotation={[-Math.PI / 2, 0, 0]}>
-            <ringGeometry args={[0.25, 0.3, 24]} />
-            <meshBasicMaterial color="#c7934b" side={THREE.DoubleSide} />
+            <ringGeometry args={[0.25, 0.31, 24]} />
+            <meshBasicMaterial color="#C58A35" side={THREE.DoubleSide} />
           </mesh>
           <mesh position={[p2.wx, p2.wy + 0.01, p2.wz]} rotation={[-Math.PI / 2, 0, 0]}>
-            <ringGeometry args={[0.25, 0.3, 24]} />
-            <meshBasicMaterial color="#c7934b" side={THREE.DoubleSide} />
+            <ringGeometry args={[0.25, 0.31, 24]} />
+            <meshBasicMaterial color="#C58A35" side={THREE.DoubleSide} />
           </mesh>
         </>
       )}
@@ -393,10 +393,10 @@ export function MeshScene({
 
   return (
     <>
-      <color attach="background" args={["#0e1014"]} />
-      <ambientLight intensity={0.78} />
-      <directionalLight position={[8, 16, 10]} intensity={1.15} color="#e6ecf5" />
-      <directionalLight position={[-8, 6, -10]} intensity={0.38} color="#8ba3bd" />
+      <color attach="background" args={["#F4F7FB"]} />
+      <ambientLight intensity={0.95} />
+      <directionalLight position={[8, 16, 10]} intensity={1.1} color="#FFFFFF" />
+      <directionalLight position={[-8, 6, -10]} intensity={0.45} color="#DCE6F4" />
 
       {projection !== "3d" ? (
         <OrthographicCamera makeDefault near={-50} far={100} zoom={60} position={[10.5, 9.8, 10.5]} />
@@ -429,7 +429,7 @@ export function MeshScene({
       />
 
       {layers.grid && (
-        <gridHelper args={[11, 11, "#2c3342", "#1b2029"]} position={[0, 0, 0]} />
+        <gridHelper args={[11, 11, "#CBD5E1", "#E2E8F0"]} position={[0, 0, 0]} />
       )}
 
       {layers.grid &&
@@ -442,10 +442,10 @@ export function MeshScene({
                 [n.wx, 0, n.wz],
                 [n.wx, n.wy, n.wz],
               ]}
-              color={selectedEdge === null && n.key === selectedNodeId ? "#c7934b" : "#343c4b"}
-              lineWidth={selectedEdge === null && n.key === selectedNodeId ? 1.6 : 1}
+              color={selectedEdge === null && n.key === selectedNodeId ? "#C58A35" : "#CBD5E1"}
+              lineWidth={selectedEdge === null && n.key === selectedNodeId ? 1.8 : 1}
               transparent
-              opacity={0.75}
+              opacity={0.85}
             />
           ) : null,
         )}
@@ -481,7 +481,7 @@ export function MeshScene({
           >
             <ringGeometry args={[0.28 + p.progress * 1.0, 0.33 + p.progress * 1.0, 32]} />
             <meshBasicMaterial
-              color="#5b82a6"
+              color="#356AE6"
               transparent
               opacity={Math.max(0, (1 - p.progress) * 0.85)}
               side={THREE.DoubleSide}
@@ -498,14 +498,14 @@ export function MeshScene({
                 [h.from.wx, h.from.wy, h.from.wz],
                 [h.to.wx, h.to.wy, h.to.wz],
               ]}
-              color="#7a9fc2"
-              lineWidth={2.1}
+              color="#356AE6"
+              lineWidth={2.2}
               transparent
-              opacity={0.72}
+              opacity={0.8}
             />
             <mesh position={h.pos}>
-              <sphereGeometry args={[0.105, 12, 12]} />
-              <meshStandardMaterial color="#c7934b" roughness={0.35} metalness={0.1} />
+              <sphereGeometry args={[0.11, 12, 12]} />
+              <meshStandardMaterial color="#C58A35" roughness={0.35} metalness={0.1} />
             </mesh>
           </group>
         ))}
@@ -537,17 +537,17 @@ export function MeshScene({
             >
               <sphereGeometry args={[radius, 22, 22]} />
               <meshStandardMaterial
-                color={isSelected ? "#c7934b" : isHovered ? "#b8c7d9" : color}
-                roughness={0.4}
-                metalness={0.18}
+                color={isSelected ? "#C58A35" : isHovered ? "#1E4AB8" : color}
+                roughness={0.42}
+                metalness={0.12}
               />
             </mesh>
 
             {(isSelected || isHovered) && (
               <mesh rotation={[-Math.PI / 2, 0, 0]}>
-                <ringGeometry args={[radius + 0.06, radius + 0.11, 24]} />
+                <ringGeometry args={[radius + 0.06, radius + 0.115, 24]} />
                 <meshBasicMaterial
-                  color={isSelected ? "#c7934b" : "#9aa3b2"}
+                  color={isSelected ? "#C58A35" : "#356AE6"}
                   side={THREE.DoubleSide}
                 />
               </mesh>

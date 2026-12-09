@@ -10,6 +10,7 @@ import {
   parseIntList,
   validateTimingSweepConfig,
 } from "../../../utils/validation";
+import { STUDIO_CHART_COLORS, formatMetric4 } from "../../../utils/workspaceHelpers";
 import { GroupedBarChart, MultiLineChart } from "../../charts/ResearchCharts";
 
 export function TimingSweepPane() {
@@ -62,7 +63,7 @@ export function TimingSweepPane() {
     staleTime: Infinity,
   });
 
-  const rows = sweepQuery.data?.rows ?? [];
+  const rows = useMemo(() => sweepQuery.data?.rows ?? [], [sweepQuery.data?.rows]);
 
   const toleranceLineSeries = useMemo(() => {
     const b3Rows = rows.filter((r) => r.scenario === "B3");
@@ -71,7 +72,7 @@ export function TimingSweepPane() {
       {
         key: "b3_approx",
         label: "B3 Approx F1",
-        color: "#4a9a7e",
+        color: STUDIO_CHART_COLORS.teal,
         points: b3Rows.map((r) => ({
           x: r.timing_tolerance,
           xLabel: String(r.timing_tolerance),
@@ -81,7 +82,7 @@ export function TimingSweepPane() {
       {
         key: "b3_exact",
         label: "B3 Exact F1",
-        color: "#5b82a6",
+        color: STUDIO_CHART_COLORS.blue,
         points: b3Rows.map((r) => ({
           x: r.timing_tolerance,
           xLabel: String(r.timing_tolerance),
@@ -91,7 +92,7 @@ export function TimingSweepPane() {
       {
         key: "b3_direct",
         label: "B3 Direct F1",
-        color: "#b85c5c",
+        color: STUDIO_CHART_COLORS.red,
         points: b3Rows.map((r) => ({
           x: r.timing_tolerance,
           xLabel: String(r.timing_tolerance),
@@ -101,7 +102,7 @@ export function TimingSweepPane() {
       {
         key: "b0_direct",
         label: "B0 Direct F1",
-        color: "#c7934b",
+        color: STUDIO_CHART_COLORS.amber,
         dashed: true,
         points: b0Rows.map((r) => ({
           x: r.timing_tolerance,
@@ -117,116 +118,146 @@ export function TimingSweepPane() {
     return b3Rows.map((r) => ({
       label: `δ=${r.timing_tolerance}`,
       values: [
-        { key: "exact", label: "Exact F1", value: r.exact_f1, color: "#5b82a6" },
-        { key: "approx", label: "Approx F1", value: r.approximate_f1, color: "#4a9a7e" },
-        { key: "approx_r", label: "Approx Recall", value: r.approximate_recall, color: "#c7934b" },
+        { key: "exact", label: "Exact F1", value: r.exact_f1, color: STUDIO_CHART_COLORS.blue },
+        { key: "approx", label: "Approx F1", value: r.approximate_f1, color: STUDIO_CHART_COLORS.teal },
+        { key: "approx_r", label: "Approx Recall", value: r.approximate_recall, color: STUDIO_CHART_COLORS.amber },
       ],
     }));
   }, [rows]);
 
-  const fmt = (v: number) => (showExactRaw ? String(v) : v.toFixed(4));
+  const sweepSummary = useMemo(() => {
+    const b3Rows = rows.filter((r) => r.scenario === "B3");
+    if (b3Rows.length === 0) return null;
+    const peakExact = Math.max(...b3Rows.map((r) => r.exact_f1));
+    const peakApprox = Math.max(...b3Rows.map((r) => r.approximate_f1));
+    const peakDirectB3 = Math.max(...b3Rows.map((r) => r.direct_f1));
+    return {
+      tolerancesCount: storedCfg.tolerances.length,
+      peakExact,
+      peakApprox,
+      peakDirectB3,
+    };
+  }, [rows, storedCfg.tolerances.length]);
+
+  const fmt = (v: number) => (showExactRaw ? String(v) : formatMetric4(v));
+  const isLoading = createSweepQuery.isFetching || sweepQuery.isFetching;
+  const queryError = (createSweepQuery.error ?? sweepQuery.error) as Error | null;
 
   return (
     <div className="wb-exp-content">
+      {/* Grouped Timing Sweep Controls */}
       <div className="wb-exp-param-strip">
-        <div className="wb-exp-param-row">
-          <label className="wb-field">
-            <span>Nodes</span>
-            <input
-              type="number"
-              className="wb-input mono"
-              style={{ width: 60 }}
-              min={2}
-              max={500}
-              value={nodeCount}
-              onChange={(e) => setNodeCount(Number(e.target.value))}
-            />
-          </label>
-          <label className="wb-field">
-            <span>Seed</span>
-            <input
-              type="number"
-              className="wb-input mono"
-              style={{ width: 60 }}
-              value={seed}
-              onChange={(e) => setSeed(Number(e.target.value))}
-            />
-          </label>
-          <label className="wb-field">
-            <span>Delay</span>
-            <input
-              type="number"
-              className="wb-input mono"
-              style={{ width: 58 }}
-              min={0}
-              step={0.1}
-              value={delay}
-              onChange={(e) => setDelay(Number(e.target.value))}
-            />
-          </label>
-          <label className="wb-field">
-            <span>Jitter</span>
-            <input
-              type="number"
-              className="wb-input mono"
-              style={{ width: 58 }}
-              min={0}
-              step={0.05}
-              value={jitter}
-              onChange={(e) => setJitter(Number(e.target.value))}
-            />
-          </label>
-          <label className="wb-field">
-            <span>TTL</span>
-            <input
-              type="number"
-              className="wb-input mono"
-              style={{ width: 52 }}
-              min={0}
-              max={1000}
-              value={ttl}
-              onChange={(e) => setTtl(Number(e.target.value))}
-            />
-          </label>
-          <label className="wb-field">
-            <span>Epochs</span>
-            <input
-              type="text"
-              className="wb-input mono"
-              style={{ width: 100 }}
-              value={epochsRaw}
-              onChange={(e) => setEpochsRaw(e.target.value)}
-            />
-          </label>
-          <label className="wb-field">
-            <span>Tolerances δ</span>
-            <input
-              type="text"
-              className="wb-input mono"
-              style={{ width: 210 }}
-              value={tolerancesRaw}
-              onChange={(e) => setTolerancesRaw(e.target.value)}
-            />
-          </label>
-          <button
-            type="button"
-            className="wb-btn is-primary"
-            disabled={
-              parsedDraft.errors.length > 0 ||
-              createSweepQuery.isFetching ||
-              sweepQuery.isFetching
-            }
-            onClick={() => parsedDraft.cfg && setStoredCfg(parsedDraft.cfg)}
-          >
-            <Play size={11} />
-            <span>{sweepQuery.isFetching ? "Sweeping..." : "Run Sweep"}</span>
-          </button>
+        <div className="wb-ttl-config-row">
+          <div className="wb-ttl-config-group">
+            <span className="wb-ttl-group-tag">Mesh</span>
+            <label className="wb-field">
+              <span>Nodes</span>
+              <input
+                type="number"
+                className="wb-input mono"
+                style={{ width: 56 }}
+                min={2}
+                max={500}
+                value={nodeCount}
+                onChange={(e) => setNodeCount(Number(e.target.value))}
+              />
+            </label>
+            <label className="wb-field">
+              <span>Seed</span>
+              <input
+                type="number"
+                className="wb-input mono"
+                style={{ width: 56 }}
+                value={seed}
+                onChange={(e) => setSeed(Number(e.target.value))}
+              />
+            </label>
+          </div>
+
+          <div className="wb-ttl-config-group">
+            <span className="wb-ttl-group-tag">Timing</span>
+            <label className="wb-field">
+              <span>Delay</span>
+              <input
+                type="number"
+                className="wb-input mono"
+                style={{ width: 54 }}
+                min={0}
+                step={0.1}
+                value={delay}
+                onChange={(e) => setDelay(Number(e.target.value))}
+              />
+            </label>
+            <label className="wb-field">
+              <span>Jitter</span>
+              <input
+                type="number"
+                className="wb-input mono"
+                style={{ width: 54 }}
+                min={0}
+                step={0.05}
+                value={jitter}
+                onChange={(e) => setJitter(Number(e.target.value))}
+              />
+            </label>
+            <label className="wb-field">
+              <span>TTL</span>
+              <input
+                type="number"
+                className="wb-input mono"
+                style={{ width: 50 }}
+                min={0}
+                max={1000}
+                value={ttl}
+                onChange={(e) => setTtl(Number(e.target.value))}
+              />
+            </label>
+          </div>
+
+          <div className="wb-ttl-config-group">
+            <span className="wb-ttl-group-tag">Arrays</span>
+            <label className="wb-field">
+              <span>Epochs</span>
+              <input
+                type="text"
+                className="wb-input mono"
+                style={{ width: 92 }}
+                value={epochsRaw}
+                onChange={(e) => setEpochsRaw(e.target.value)}
+              />
+            </label>
+            <label className="wb-field">
+              <span>Tolerances δ</span>
+              <input
+                type="text"
+                className="wb-input mono"
+                style={{ width: 170 }}
+                value={tolerancesRaw}
+                onChange={(e) => setTolerancesRaw(e.target.value)}
+              />
+            </label>
+          </div>
+
+          <div className="wb-ttl-config-actions">
+            <button
+              type="button"
+              className="wb-btn is-primary"
+              disabled={parsedDraft.errors.length > 0 || isLoading}
+              onClick={() => parsedDraft.cfg && setStoredCfg(parsedDraft.cfg)}
+            >
+              <Play size={11} aria-hidden="true" />
+              <span>{isLoading ? "Sweeping..." : "Run Sweep"}</span>
+            </button>
+          </div>
         </div>
         {parsedDraft.errors.length > 0 ? (
-          <div className="wb-inline-error mono">{parsedDraft.errors.join(" · ")}</div>
+          <div className="wb-inline-error mono" role="alert">
+            {parsedDraft.errors.join(" · ")}
+          </div>
         ) : null}
       </div>
 
+      {/* Status & Export Strip */}
       <div className="wb-exp-status-bar mono">
         <div className="wb-exp-status-left">
           <span className="wb-pill">{sweepId ?? "PENDING"}</span>
@@ -252,7 +283,7 @@ export function TimingSweepPane() {
               )
             }
           >
-            <Download size={11} />
+            <Download size={11} aria-hidden="true" />
             <span>CSV (Unrounded)</span>
           </button>
           <button
@@ -261,18 +292,49 @@ export function TimingSweepPane() {
             disabled={!sweepQuery.data}
             onClick={() => sweepQuery.data && downloadJson("dconn_timing_sweep.json", sweepQuery.data)}
           >
-            <Download size={11} />
+            <Download size={11} aria-hidden="true" />
             <span>JSON</span>
           </button>
         </div>
         <div className="wb-exp-status-right">
           <span className="wb-prov-badge is-eval">
-            <ShieldAlert size={11} /> Evaluator Sweep Output (POST /api/v1/timing/sweeps)
+            <ShieldAlert size={11} aria-hidden="true" /> Evaluator Sweep Output (POST /api/v1/timing/sweeps)
           </span>
         </div>
       </div>
 
       <div className="wb-exp-scroll">
+        {queryError ? (
+          <div className="wb-state-banner is-error" role="alert">
+            Timing sweep failed: {queryError.message}
+          </div>
+        ) : isLoading ? (
+          <div className="wb-state-banner" role="status">
+            Running tolerance sweep across δ values...
+          </div>
+        ) : null}
+
+        {sweepSummary ? (
+          <div className="wb-id-collision-kpis">
+            <div className="wb-id-kpi-tile">
+              <span className="wb-id-kpi-label">Evaluated δ Values</span>
+              <span className="wb-id-kpi-val mono">{sweepSummary.tolerancesCount}</span>
+            </div>
+            <div className="wb-id-kpi-tile">
+              <span className="wb-id-kpi-label">Peak B3 Exact F1</span>
+              <span className="wb-id-kpi-val mono">{formatMetric4(sweepSummary.peakExact)}</span>
+            </div>
+            <div className="wb-id-kpi-tile">
+              <span className="wb-id-kpi-label">Peak B3 Approx F1</span>
+              <span className="wb-id-kpi-val mono">{formatMetric4(sweepSummary.peakApprox)}</span>
+            </div>
+            <div className="wb-id-kpi-tile">
+              <span className="wb-id-kpi-label">Peak B3 Direct F1</span>
+              <span className="wb-id-kpi-val mono">{formatMetric4(sweepSummary.peakDirectB3)}</span>
+            </div>
+          </div>
+        ) : null}
+
         <div className="wb-exp-charts-grid">
           <MultiLineChart
             title={`Timing Tolerance δ vs Correlation F1 (N=${storedCfg.node_count}, Jitter=${storedCfg.timing_jitter})`}
@@ -293,7 +355,7 @@ export function TimingSweepPane() {
           <table className="wb-research-table">
             <thead>
               <tr>
-                <th>Scenario</th>
+                <th className="wb-sticky-col">Scenario</th>
                 <th>Tolerance δ</th>
                 <th>Direct F1</th>
                 <th>Exact Traffic F1</th>
@@ -303,32 +365,40 @@ export function TimingSweepPane() {
               </tr>
             </thead>
             <tbody>
-              {rows.map((r, i) => (
-                <tr key={`${r.scenario}-${r.timing_tolerance}-${i}`}>
-                  <td className="mono">
-                    <strong>{r.scenario}</strong>
-                  </td>
-                  <td className="mono num">{r.timing_tolerance}</td>
-                  <td className="mono num" title={String(r.direct_f1)}>
-                    {fmt(r.direct_f1)}
-                  </td>
-                  <td className="mono num" title={String(r.exact_f1)}>
-                    {fmt(r.exact_f1)}
-                  </td>
-                  <td
-                    className={`mono num ${r.approximate_f1 > 0.5 ? "is-leak-low" : ""}`}
-                    title={String(r.approximate_f1)}
-                  >
-                    {fmt(r.approximate_f1)}
-                  </td>
-                  <td className="mono num" title={String(r.approximate_precision)}>
-                    {fmt(r.approximate_precision)}
-                  </td>
-                  <td className="mono num" title={String(r.approximate_recall)}>
-                    {fmt(r.approximate_recall)}
+              {!isLoading && rows.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="mono wb-empty-table-cell">
+                    No timing sweep results yet. Adjust parameters and run sweep.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                rows.map((r, i) => (
+                  <tr key={`${r.scenario}-${r.timing_tolerance}-${i}`}>
+                    <td className="mono wb-sticky-col">
+                      <strong>{r.scenario}</strong>
+                    </td>
+                    <td className="mono num">{r.timing_tolerance}</td>
+                    <td className="mono num" title={String(r.direct_f1)}>
+                      {fmt(r.direct_f1)}
+                    </td>
+                    <td className="mono num" title={String(r.exact_f1)}>
+                      {fmt(r.exact_f1)}
+                    </td>
+                    <td
+                      className={`mono num ${r.approximate_f1 > 0.5 ? "is-leak-high" : "is-leak-low"}`}
+                      title={String(r.approximate_f1)}
+                    >
+                      {fmt(r.approximate_f1)}
+                    </td>
+                    <td className="mono num" title={String(r.approximate_precision)}>
+                      {fmt(r.approximate_precision)}
+                    </td>
+                    <td className="mono num" title={String(r.approximate_recall)}>
+                      {fmt(r.approximate_recall)}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>

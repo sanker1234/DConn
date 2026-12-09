@@ -42,7 +42,7 @@ function ObserverSelectionView({ data }: { data: ObserverSimulationResponse }) {
         <div className="wb-kv-section">
           <div className="wb-kv-sec-head">
             <span className="wb-scope-tag is-obs">Observer-Visible Link</span>
-            <span className="mono" style={{ fontSize: 10, color: "#707989" }}>
+            <span className="mono" style={{ fontSize: 10, color: "var(--text-muted)" }}>
               Inferred
             </span>
           </div>
@@ -104,7 +104,7 @@ function ObserverSelectionView({ data }: { data: ObserverSimulationResponse }) {
       <div className="wb-kv-section">
         <div className="wb-kv-sec-head">
           <span className="wb-scope-tag is-obs">Observer-Visible Sender</span>
-          <span className="mono" style={{ fontSize: 10, color: "#707989" }}>
+          <span className="mono" style={{ fontSize: 10, color: "var(--text-muted)" }}>
             Public Signal
           </span>
         </div>
