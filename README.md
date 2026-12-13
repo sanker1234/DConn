@@ -118,12 +118,60 @@ DConn/
 
 ## 10. Installation and Execution Instructions
 
-### Python Environment Setup
+> **Local Development Notice:** These instructions are for **local development** only, not public or production deployment. No database, message broker, or external API key is required for the documented local startup.
+
+### Fresh-Clone Setup Checklist (macOS / Linux)
+
+#### 1. Prerequisites
+- **Python `3.11` or newer** (`python3 --version`)
+- **Node.js `18` or newer and `npm`** (`node --version`, `npm --version`)
+- **Git** (`git --version`)
+
+#### 2. Clone and Install Backend Dependencies
 ```bash
+git clone https://github.com/sanker1234/DConn.git
+cd DConn
+
 python3 -m venv .venv
 source .venv/bin/activate
+python -m pip install --upgrade pip
 pip install -r requirements.txt
 pip install -e .
+```
+
+#### 3. Frontend Installation
+From the `DConn` repository root:
+```bash
+cd frontend
+npm install
+```
+
+#### 4. Complete Application Startup (Two Terminals)
+Keep both processes running concurrently during local development (`frontend/vite.config.ts` proxies `/api` requests from port `5173` to `127.0.0.1:8000`):
+
+**Terminal 1 — FastAPI Backend (`8000`):**
+```bash
+cd DConn
+source .venv/bin/activate
+uvicorn dconn_api.app:app --host 127.0.0.1 --port 8000
+```
+
+**Terminal 2 — React + Vite Workbench (`5173`):**
+```bash
+cd DConn/frontend
+npm run dev -- --host 127.0.0.1 --port 5173
+```
+
+#### 5. Browser URLs
+- **Workbench:** `http://127.0.0.1:5173`
+- **FastAPI documentation:** `http://127.0.0.1:8000/docs`
+
+### Run Streamlit Fallback Dashboard (Port `8501`)
+The legacy Streamlit dashboard remains available as a fallback UI (`http://127.0.0.1:8501`) and does not require the Node frontend:
+```bash
+cd DConn
+source .venv/bin/activate
+streamlit run dashboard/app.py --server.port 8501 --server.address 127.0.0.1
 ```
 
 ### Run Canonical Experiments (Read-Only Reproduction)
@@ -133,21 +181,14 @@ python experiments/run_graph_reconstruction_study.py
 python experiments/generate_visualizations.py
 ```
 
-### Run FastAPI Backend (Port `8000`) & React Workbench (Port `5173`)
-```bash
-# Terminal 1: FastAPI research engine API
-.venv/bin/uvicorn dconn_api.app:app --host 127.0.0.1 --port 8000
+### Common Troubleshooting
 
-# Terminal 2: React Vite development server (proxies /api -> 127.0.0.1:8000)
-cd frontend
-npm install
-npm run dev -- --host 127.0.0.1 --port 5173
-```
-
-### Run Streamlit Fallback Dashboard (Port `8501`)
-```bash
-.venv/bin/streamlit run dashboard/app.py --server.port 8501 --server.address 127.0.0.1
-```
+- **Python not found (`python3: command not found` / `python: command not found`):** Install Python `3.11+` (`python3 --version`), then create and activate `.venv` (`source .venv/bin/activate`) before invoking `python`, `pip`, or `uvicorn`.
+- **npm not found (`npm: command not found`):** Install Node.js `18+` (which includes `npm`) and restart your shell so `PATH` picks up `node` and `npm`.
+- **Backend unavailable (Workbench shows API/network errors or `ECONNREFUSED 127.0.0.1:8000`):** Confirm Terminal 1 is running `uvicorn dconn_api.app:app --host 127.0.0.1 --port 8000` without errors and verify `http://127.0.0.1:8000/docs` loads in your browser.
+- **Port already in use (`Address already in use` on `8000`, `5173`, or `8501`):** Check what is bound to the port (`lsof -i :8000` / `:5173` / `:8501`) and stop the stale process, or pick another port (note: changing the backend port requires updating the `/api` proxy target in `frontend/vite.config.ts`).
+- **Python dependency or import errors (`ModuleNotFoundError: No module named 'dconn'` or missing package):** Confirm `.venv` is activated (`which python` points inside `.venv`), re-run `pip install -r requirements.txt && pip install -e .`, and launch commands from the `DConn` repository root.
+- **Frontend dependency errors (`vite: command not found`, missing packages, or native module errors):** Confirm `node --version` is `18+`, run `npm` commands inside `DConn/frontend`, and if `node_modules` is incomplete run `npm ci` or remove `frontend/node_modules` and re-run `npm install`.
 
 ---
 
