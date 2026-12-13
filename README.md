@@ -218,6 +218,7 @@ See [docs/limitations.md](docs/limitations.md) and [docs/results-interpretation.
 
 ## 13. Detailed Research Documents
 
+- [Complete User Guide](USER_GUIDE.md) — Step-by-step workbench manual covering all workspaces, scenarios `B0–B3`, controls, metrics, practical experiments, and troubleshooting.
 - [Research Problem, Objectives & Assumptions](docs/research-problem.md)
 - [Threat Model & Security Boundaries](docs/threat-model.md)
 - [Experimental Methodology & Metrics](docs/methodology.md)
