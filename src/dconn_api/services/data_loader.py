@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import tempfile
 from threading import Lock
@@ -18,6 +19,8 @@ import pandas as pd
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_RESULTS_DIR = PROJECT_ROOT / "results"
 CUSTOM_RUNS_SUBDIR = Path("processed") / "custom_runs"
+CUSTOM_TOPOLOGIES_SUBDIR = Path("processed") / "custom_topologies"
+_CUSTOM_TOPOLOGY_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,80}$")
 
 DATASET_SPECS: dict[str, dict[str, object]] = {
     "correlation_transitions": {
@@ -576,3 +579,121 @@ def discover_custom_runs(results_dir: Path | None = None) -> list[dict[str, obje
         except Exception:
             continue
     return runs
+
+
+_CUSTOM_TOPOLOGY_LOCK = Lock()
+
+
+def validate_custom_topology_id(topology_id: str) -> str:
+    if not topology_id or not _CUSTOM_TOPOLOGY_ID_RE.match(topology_id):
+        raise ValueError("Invalid custom topology identifier")
+    return topology_id
+
+
+def save_custom_topology(
+    *,
+    name: str,
+    nodes: list[dict[str, object]],
+    edges: list[dict[str, int]],
+    source_node_id: int,
+    results_dir: Path | None = None,
+) -> dict[str, object]:
+    """Persist a named custom topology atomically under results/processed/custom_topologies/."""
+    base = results_dir or DEFAULT_RESULTS_DIR
+    topo_dir = base / CUSTOM_TOPOLOGIES_SUBDIR
+    topo_dir.mkdir(parents=True, exist_ok=True)
+
+    now = datetime.now(timezone.utc)
+    timestamp = now.strftime("%Y%m%dT%H%M%SZ")
+    created_at = now.isoformat()
+    topology_id = ""
+    target_path: Path | None = None
+    for _ in range(16):
+        candidate_id = f"topo_{timestamp}_{_new_custom_run_suffix()}"
+        candidate_path = topo_dir / f"{candidate_id}.json"
+        if not candidate_path.exists():
+            topology_id = candidate_id
+            target_path = candidate_path
+            break
+    if target_path is None:
+        raise FileExistsError("Unable to allocate a unique custom topology filename")
+
+    record: dict[str, object] = {
+        "topology_id": topology_id,
+        "name": name.strip(),
+        "created_at": created_at,
+        "node_count": len(nodes),
+        "edge_count": len(edges),
+        "source_node_id": int(source_node_id),
+        "nodes": nodes,
+        "edges": edges,
+    }
+
+    fd, tmp_name = tempfile.mkstemp(prefix=f".tmp_{topology_id}_", suffix=".json", dir=str(topo_dir))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(record, handle, indent=2)
+            handle.flush()
+            os.fsync(handle.fileno())
+        with _CUSTOM_TOPOLOGY_LOCK:
+            if target_path.exists():
+                raise FileExistsError(f"Custom topology already exists: {target_path.name}")
+            tmp_path.replace(target_path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+    return record
+
+
+def list_custom_topologies(results_dir: Path | None = None) -> list[dict[str, object]]:
+    """Return saved custom topology records sorted newest-first."""
+    base = results_dir or DEFAULT_RESULTS_DIR
+    topo_dir = base / CUSTOM_TOPOLOGIES_SUBDIR
+    if not topo_dir.exists():
+        return []
+
+    records: list[dict[str, object]] = []
+    for entry in sorted(topo_dir.glob("*.json"), reverse=True):
+        if entry.name.startswith(".") or not entry.is_file():
+            continue
+        try:
+            payload = json.loads(entry.read_text(encoding="utf-8"))
+            if not isinstance(payload, dict):
+                continue
+            if "topology_id" not in payload or "nodes" not in payload or "edges" not in payload:
+                continue
+            records.append(payload)
+        except Exception:
+            continue
+    return records
+
+
+def load_custom_topology(topology_id: str, results_dir: Path | None = None) -> dict[str, object] | None:
+    """Load one saved custom topology by ID, returning None if not found."""
+    validate_custom_topology_id(topology_id)
+    base = results_dir or DEFAULT_RESULTS_DIR
+    topo_dir = (base / CUSTOM_TOPOLOGIES_SUBDIR).resolve()
+    candidate = (topo_dir / f"{topology_id}.json").resolve()
+    if candidate.parent != topo_dir or not candidate.is_file():
+        return None
+    payload = json.loads(candidate.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        return None
+    return payload
+
+
+def delete_custom_topology(topology_id: str, results_dir: Path | None = None) -> bool:
+    """Delete a saved custom topology JSON file, returning True if removed."""
+    validate_custom_topology_id(topology_id)
+    base = results_dir or DEFAULT_RESULTS_DIR
+    topo_dir = (base / CUSTOM_TOPOLOGIES_SUBDIR).resolve()
+    candidate = (topo_dir / f"{topology_id}.json").resolve()
+    if candidate.parent != topo_dir or not candidate.is_file():
+        return False
+    with _CUSTOM_TOPOLOGY_LOCK:
+        if not candidate.is_file():
+            return False
+        candidate.unlink()
+    return True

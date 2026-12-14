@@ -74,7 +74,7 @@ export function ObjectNavigator({ data }: ObjectNavigatorProps) {
                         {formatCompactId(nu?.visible_id ?? String(u), "label")} ↔{" "}
                         {formatCompactId(nv?.visible_id ?? String(v), "label")}
                       </span>
-                      <span style={{ color: "var(--accent-primary-text)" }}>inf</span>
+                      <span style={{ color: "var(--accent-secondary-text)" }}>inf</span>
                     </button>
                   );
                 })
@@ -88,14 +88,22 @@ export function ObjectNavigator({ data }: ObjectNavigatorProps) {
                 Mesh Nodes ({data.nodes.length})
               </div>
               {(data.nodes as EvaluatorNode[]).map((n) => {
+                const sourceId = data.source_id ?? 0;
+                const destinationId = data.destination_id ?? null;
                 const role =
-                  n.id === 0
-                    ? "SRC"
-                    : n.delivered
-                    ? n.tx_count > 0
-                      ? "RLY"
-                      : "DLV"
-                    : "UNR";
+                  n.id === sourceId && n.id === destinationId
+                    ? "SRC+DST"
+                    : n.id === sourceId
+                      ? "SRC"
+                      : destinationId !== null && n.id === destinationId
+                        ? n.delivered
+                          ? "DST✓"
+                          : "DST✕"
+                        : n.delivered
+                          ? n.tx_count > 0
+                            ? "RLY"
+                            : "DLV"
+                          : "UNR";
                 return (
                   <button
                     key={`nav-ev-n-${n.id}`}

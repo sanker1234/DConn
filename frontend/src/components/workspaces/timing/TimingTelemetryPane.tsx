@@ -1,7 +1,8 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Clock, Download, Eye, Play, Search, ShieldAlert } from "lucide-react";
 import {
+  createCustomTopologyInvestigation,
   createIdentityInvestigation,
   createSimulation,
   fetchIdentityInvestigation,
@@ -11,8 +12,11 @@ import { SCENARIO_CODES, useWorkbenchStore } from "../../../store/workbenchStore
 import type {
   EvaluatorSimulationResponse,
   IdentityInvestigationConfig,
+  ObserverSimulationResponse,
   ScenarioCode,
+  ScopedCustomSimulationSummary,
 } from "../../../types/api";
+import { CustomSimulationSelectorBar } from "../custom/CustomSimulationSelectorBar";
 import { SCENARIO_LABELS } from "../../../types/api";
 import { downloadCsv, downloadJson } from "../../../utils/export";
 import { parseIntList, validateInvestigationConfig } from "../../../utils/validation";
@@ -29,12 +33,47 @@ export function TimingTelemetryPane() {
   const storedCfg = useWorkbenchStore((s) => s.identityConfig);
   const setStoredCfg = useWorkbenchStore((s) => s.setIdentityConfig);
   const replaySpeed = useWorkbenchStore((s) => s.speed);
+  const analysisSourceMode = useWorkbenchStore((s) => s.analysisSourceMode);
+  const selectedCustomRunId = useWorkbenchStore((s) => s.selectedCustomAnalysisRunId);
+  const isCustomMode = analysisSourceMode === "custom";
+  const lastSyncedRunRef = useRef<string | null>(null);
 
+  const [customScope, setCustomScope] = useState<"single_run" | "multi_epoch">("single_run");
   const [draft, setDraft] = useState<IdentityInvestigationConfig>(storedCfg);
   const [epochsRaw, setEpochsRaw] = useState(storedCfg.epochs.join(", "));
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
+
+  const handleSelectCustomRunMeta = useCallback(
+    (run: ScopedCustomSimulationSummary | null) => {
+      if (!run) {
+        lastSyncedRunRef.current = null;
+        return;
+      }
+      if (lastSyncedRunRef.current === run.run_id) return;
+      lastSyncedRunRef.current = run.run_id;
+      const baseEpochs = [0, 1, 2, 3, 4];
+      const epochs = baseEpochs.includes(run.epoch)
+        ? baseEpochs
+        : [...baseEpochs, run.epoch].sort((a, b) => a - b);
+      const nextCfg: IdentityInvestigationConfig = {
+        ...storedCfg,
+        scenario: run.scenario,
+        node_count: run.node_count,
+        seed: run.seed,
+        epochs,
+        ttl: run.ttl,
+        transmission_delay: run.transmission_delay,
+        timing_jitter: run.timing_jitter,
+      };
+      setDraft(nextCfg);
+      setEpochsRaw(epochs.join(", "));
+      setStoredCfg(nextCfg);
+      setPage(1);
+    },
+    [setStoredCfg, storedCfg],
+  );
 
   const isObserver = perspective === "observer";
   const parsedEpochs = useMemo(() => parseIntList(epochsRaw), [epochsRaw]);
@@ -43,10 +82,27 @@ export function TimingTelemetryPane() {
     return validateInvestigationConfig({ ...draft, epochs: parsedEpochs });
   }, [draft, parsedEpochs]);
 
-  // 1. Multi-epoch identity investigation -> gives recorded timestamps + inter-tx intervals (Observer & Evaluator)
+  const useMultiEpochInv = !isCustomMode || customScope === "multi_epoch";
+
+  // 1. Multi-epoch investigation (standard mesh OR custom multi-epoch when selected)
   const createInvQuery = useQuery({
-    queryKey: ["timing-tel-inv-create", storedCfg],
-    queryFn: () => createIdentityInvestigation(storedCfg),
+    queryKey: isCustomMode
+      ? ["timing-tel-custom-inv-create", selectedCustomRunId, storedCfg]
+      : ["timing-tel-inv-create", storedCfg],
+    queryFn: () =>
+      isCustomMode
+        ? createCustomTopologyInvestigation({
+            custom_run_id: selectedCustomRunId as string,
+            scenario: storedCfg.scenario,
+            seed: storedCfg.seed,
+            epochs: storedCfg.epochs,
+            ttl: storedCfg.ttl,
+            transmission_delay: storedCfg.transmission_delay,
+            timing_jitter: storedCfg.timing_jitter,
+            timing_tolerance: storedCfg.timing_tolerance,
+          })
+        : createIdentityInvestigation(storedCfg),
+    enabled: useMultiEpochInv && (!isCustomMode || Boolean(selectedCustomRunId)),
     staleTime: Infinity,
   });
 
@@ -54,11 +110,11 @@ export function TimingTelemetryPane() {
   const invQuery = useQuery({
     queryKey: ["timing-tel-inv-view", invId, perspective],
     queryFn: () => fetchIdentityInvestigation(invId as string, perspective),
-    enabled: Boolean(invId),
+    enabled: useMultiEpochInv && Boolean(invId),
     staleTime: Infinity,
   });
 
-  // 2. Evaluator-only simulation latency distribution (NEVER fetched when perspective === "observer")
+  // 2. Single-run simulation fetch (in Custom single_run mode for BOTH Observer & Evaluator; in standard/multi mode ONLY Evaluator latency)
   const simConfig = useMemo(
     () => ({
       scenario: storedCfg.scenario,
@@ -76,15 +132,15 @@ export function TimingTelemetryPane() {
   const createSimQuery = useQuery({
     queryKey: ["timing-tel-sim-create", simConfig],
     queryFn: () => createSimulation(simConfig),
-    enabled: !isObserver,
+    enabled: !isCustomMode && !isObserver,
     staleTime: Infinity,
   });
 
-  const simRunId = createSimQuery.data?.run_id;
-  const evalSimQuery = useQuery({
-    queryKey: ["timing-tel-sim-eval", simRunId, perspective],
+  const simRunId = isCustomMode ? selectedCustomRunId : createSimQuery.data?.run_id;
+  const simViewQuery = useQuery({
+    queryKey: ["timing-tel-sim-view", simRunId, perspective],
     queryFn: () => fetchSimulation(simRunId as string, perspective),
-    enabled: !isObserver && Boolean(simRunId),
+    enabled: Boolean(simRunId) && (isCustomMode || !isObserver),
     staleTime: Infinity,
   });
 
@@ -94,14 +150,13 @@ export function TimingTelemetryPane() {
     setStoredCfg({ ...draft, epochs: parsedEpochs });
   };
 
-  const inv = invQuery.data;
+  const inv = useMultiEpochInv ? invQuery.data : undefined;
   const evalSim =
-    !isObserver && evalSimQuery.data && evalSimQuery.data.perspective !== "observer"
-      ? (evalSimQuery.data as EvaluatorSimulationResponse)
+    !isObserver && simViewQuery.data && simViewQuery.data.perspective !== "observer"
+      ? (simViewQuery.data as EvaluatorSimulationResponse)
       : null;
 
   const { txTimestamps, intervals, signatureRows } = useMemo(() => {
-    if (!inv) return { txTimestamps: [], intervals: [], signatureRows: [] };
     const tsList: number[] = [];
     const intList: number[] = [];
     const rows: {
@@ -112,6 +167,50 @@ export function TimingTelemetryPane() {
       intervals: number[];
       ttl_sequence: number[];
     }[] = [];
+
+    if (isCustomMode && customScope === "single_run" && simViewQuery.data) {
+      const sim = simViewQuery.data;
+      const runEpoch = sim.config.epoch;
+      const grouped = new Map<string, { time: number; ttl: number }[]>();
+      if (sim.perspective === "observer") {
+        const obsSim = sim as ObserverSimulationResponse;
+        for (const ev of obsSim.transmissions) {
+          tsList.push(ev.time);
+          const list = grouped.get(ev.sender_visible) ?? [];
+          list.push({ time: Math.round(ev.time * 1e6) / 1e6, ttl: ev.ttl });
+          grouped.set(ev.sender_visible, list);
+        }
+      } else {
+        const evSim = sim as EvaluatorSimulationResponse;
+        for (const ev of evSim.transmissions) {
+          tsList.push(ev.time);
+          const list = grouped.get(ev.sender_visible) ?? [];
+          list.push({ time: Math.round(ev.time * 1e6) / 1e6, ttl: ev.ttl });
+          grouped.set(ev.sender_visible, list);
+        }
+      }
+      for (const visible_id of Array.from(grouped.keys()).sort()) {
+        const ordered = grouped.get(visible_id)!.sort((a, b) => a.time - b.time);
+        const timestamps = ordered.map((x) => x.time);
+        const ttl_sequence = ordered.map((x) => x.ttl);
+        const itemIntervals: number[] = [];
+        for (let i = 1; i < timestamps.length; i += 1) {
+          itemIntervals.push(Math.round((timestamps[i] - timestamps[i - 1]) * 1e6) / 1e6);
+        }
+        intList.push(...itemIntervals);
+        rows.push({
+          epoch: runEpoch,
+          visible_id,
+          tx_count: ordered.length,
+          timestamps,
+          intervals: itemIntervals,
+          ttl_sequence,
+        });
+      }
+      return { txTimestamps: tsList, intervals: intList, signatureRows: rows };
+    }
+
+    if (!inv) return { txTimestamps: [], intervals: [], signatureRows: [] };
 
     for (const ep of inv.epochs) {
       for (const ev of ep.observed_events) {
@@ -130,7 +229,7 @@ export function TimingTelemetryPane() {
       }
     }
     return { txTimestamps: tsList, intervals: intList, signatureRows: rows };
-  }, [inv]);
+  }, [isCustomMode, customScope, simViewQuery.data, inv]);
 
   const txHistItems = useMemo(() => {
     const bins = buildNumericHistogram(txTimestamps, 6);
@@ -150,8 +249,9 @@ export function TimingTelemetryPane() {
 
   const latencyHistItems = useMemo(() => {
     if (!evalSim) return [];
+    const sourceId = evalSim.source_id ?? 0;
     const latencies = evalSim.nodes
-      .filter((n) => n.id !== 0 && n.delivery_time !== null)
+      .filter((n) => n.id !== sourceId && n.delivery_time !== null)
       .map((n) => n.delivery_time as number);
     const bins = buildNumericHistogram(latencies, 6);
     return bins.map((b) => ({
@@ -178,14 +278,49 @@ export function TimingTelemetryPane() {
     [intervals],
   );
 
-  const isLoading = createInvQuery.isLoading || invQuery.isLoading || (!isObserver && evalSimQuery.isLoading);
-  const queryError = (createInvQuery.error ?? invQuery.error ?? (!isObserver ? createSimQuery.error ?? evalSimQuery.error : null)) as Error | null;
+  const isLoading =
+    (useMultiEpochInv && (createInvQuery.isLoading || invQuery.isLoading)) ||
+    ((isCustomMode || !isObserver) && simViewQuery.isLoading);
+  const queryError = ((useMultiEpochInv ? createInvQuery.error ?? invQuery.error : null) ??
+    (!isCustomMode && !isObserver ? createSimQuery.error : null) ??
+    (isCustomMode || !isObserver ? simViewQuery.error : null)) as Error | null;
 
   return (
     <div className="wb-exp-content">
+      <CustomSimulationSelectorBar
+        requirementNote={
+          customScope === "single_run"
+            ? "Single-run mode uses exact transmission events from the selected csim_* run (single burst may report 0 Δt intervals)."
+            : "Multi-epoch timing runs ≥ 2 epochs on the exact selected custom topology."
+        }
+        onSelectRunMeta={handleSelectCustomRunMeta}
+      />
+
       {/* Grouped Parameter Strip */}
       <div className="wb-exp-param-strip">
         <div className="wb-ttl-config-row">
+          {isCustomMode ? (
+            <div className="wb-ttl-config-group">
+              <span className="wb-ttl-group-tag">Custom Scope</span>
+              <div className="wb-pill-toggle-group" role="group" aria-label="Custom timing scope">
+                <button
+                  type="button"
+                  className={`wb-btn ${customScope === "single_run" ? "is-active" : ""}`}
+                  onClick={() => setCustomScope("single_run")}
+                >
+                  Single-Run Events
+                </button>
+                <button
+                  type="button"
+                  className={`wb-btn ${customScope === "multi_epoch" ? "is-active" : ""}`}
+                  onClick={() => setCustomScope("multi_epoch")}
+                >
+                  Multi-Epoch (≥2 Epochs)
+                </button>
+              </div>
+            </div>
+          ) : null}
+
           <div className="wb-ttl-config-group">
             <span className="wb-ttl-group-tag">Topology</span>
             <label className="wb-field">
@@ -210,6 +345,7 @@ export function TimingTelemetryPane() {
                 style={{ width: 56 }}
                 min={2}
                 max={500}
+                disabled={isCustomMode}
                 value={draft.node_count}
                 onChange={(e) => setDraft({ ...draft, node_count: Number(e.target.value) })}
               />

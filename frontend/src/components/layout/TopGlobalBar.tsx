@@ -1,4 +1,4 @@
-import { Activity, Cpu, Eye, GitCompare, Network, ShieldCheck, Timer } from "lucide-react";
+import { Activity, Cpu, Eye, GitBranch, GitCompare, Network, ShieldCheck, Timer } from "lucide-react";
 import type { HealthResponse, Perspective, WorkspaceId } from "../../types/api";
 import { useWorkbenchStore } from "../../store/workbenchStore";
 
@@ -14,6 +14,7 @@ const WORKSPACES: {
   Icon: typeof Network;
 }[] = [
   { id: "simulator", label: "Mesh Simulator", Icon: Network },
+  { id: "custom_topology", label: "Custom Topology", Icon: GitBranch },
   { id: "experiments", label: "Experiments", Icon: Cpu },
   { id: "identity", label: "Identity Lab", Icon: Activity },
   { id: "graph", label: "Graph Forensics", Icon: GitCompare },

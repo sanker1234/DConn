@@ -25,6 +25,13 @@ TTLInferenceTarget = Literal[
 # ---------------------------------------------------------------------------
 
 
+def _normalize_optional_label(val: str | None) -> str | None:
+    if val is None:
+        return None
+    cleaned = val.strip()
+    return cleaned if cleaned else None
+
+
 class SimulationCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -36,12 +43,36 @@ class SimulationCreateRequest(BaseModel):
     transmission_delay: float = Field(default=1.0, ge=0.0, allow_inf_nan=False)
     timing_jitter: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
     extra_edge_probability: float = Field(default=0.15, ge=0.0, le=1.0, allow_inf_nan=False)
+    source_node_id: int = Field(default=0, ge=0, le=100000)
+    destination_node_id: int | None = Field(default=None, ge=0, le=100000)
+    message_id: str | None = Field(default=None, max_length=64)
+    payload_label: str | None = Field(default=None, max_length=120)
 
     @model_validator(mode="after")
     def _validate_jitter_vs_delay(self) -> SimulationCreateRequest:
         if self.timing_jitter > self.transmission_delay:
             raise ValueError("timing_jitter cannot exceed transmission_delay")
+        if self.source_node_id >= self.node_count:
+            raise ValueError("source_node_id must be less than node_count")
+        if self.destination_node_id is not None and self.destination_node_id >= self.node_count:
+            raise ValueError("destination_node_id must be less than node_count")
+        self.message_id = _normalize_optional_label(self.message_id)
+        self.payload_label = _normalize_optional_label(self.payload_label)
         return self
+
+
+class ObserverSimulationConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scenario: ScenarioCode
+    node_count: int
+    seed: int
+    epoch: int
+    ttl: int
+    transmission_delay: float
+    timing_jitter: float
+    extra_edge_probability: float
+    message_id: str | None = None
 
 
 class ComparisonCreateRequest(BaseModel):
@@ -58,6 +89,365 @@ class ComparisonCreateRequest(BaseModel):
     def _validate_jitter_vs_delay(self) -> ComparisonCreateRequest:
         if self.timing_jitter > self.transmission_delay:
             raise ValueError("timing_jitter cannot exceed transmission_delay")
+        return self
+
+
+class CustomTopologyNodeSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: int = Field(ge=0, le=100000)
+    label: str = Field(min_length=1, max_length=40)
+    x: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    y: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _strip_label(self) -> CustomTopologyNodeSchema:
+        cleaned = self.label.strip()
+        if not cleaned:
+            raise ValueError("Node label cannot be blank")
+        self.label = cleaned
+        return self
+
+
+class CustomTopologyEdgeSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    u: int = Field(ge=0, le=100000)
+    v: int = Field(ge=0, le=100000)
+
+
+MAX_CUSTOM_TOPOLOGY_NODES = 100
+MAX_CUSTOM_TOPOLOGY_EDGES = 1500
+
+
+def _validate_custom_topology_graph(
+    nodes: list[CustomTopologyNodeSchema],
+    edges: list[CustomTopologyEdgeSchema],
+    source_node_id: int,
+    *,
+    require_edge: bool,
+) -> None:
+    if len(nodes) < 2:
+        raise ValueError("Custom topology requires at least 2 nodes")
+
+    node_ids = [n.id for n in nodes]
+    id_set = set(node_ids)
+    if len(id_set) != len(node_ids):
+        raise ValueError("Custom topology node IDs must be unique")
+
+    if source_node_id not in id_set:
+        raise ValueError(f"Source node {source_node_id} does not exist in nodes")
+
+    if require_edge and len(edges) < 1:
+        raise ValueError("Custom topology requires at least 1 connection to run a simulation")
+
+    seen_edges: set[tuple[int, int]] = set()
+    for edge in edges:
+        if edge.u == edge.v:
+            raise ValueError(f"Self-connection detected on node {edge.u}")
+        if edge.u not in id_set or edge.v not in id_set:
+            raise ValueError(f"Edge ({edge.u}, {edge.v}) references an unknown node ID")
+        canonical = (min(edge.u, edge.v), max(edge.u, edge.v))
+        if canonical in seen_edges:
+            raise ValueError(f"Duplicate connection ({canonical[0]}, {canonical[1]})")
+        seen_edges.add(canonical)
+
+
+class CustomTopologyCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=80)
+    nodes: list[CustomTopologyNodeSchema] = Field(min_length=2, max_length=MAX_CUSTOM_TOPOLOGY_NODES)
+    edges: list[CustomTopologyEdgeSchema] = Field(default_factory=list, max_length=MAX_CUSTOM_TOPOLOGY_EDGES)
+    source_node_id: int = Field(default=0, ge=0, le=100000)
+
+    @model_validator(mode="after")
+    def _validate_topology(self) -> CustomTopologyCreateRequest:
+        cleaned = self.name.strip()
+        if not cleaned:
+            raise ValueError("Topology name cannot be blank")
+        self.name = cleaned
+        _validate_custom_topology_graph(
+            self.nodes,
+            self.edges,
+            self.source_node_id,
+            require_edge=False,
+        )
+        return self
+
+
+class CustomTopologyRecordResponse(BaseModel):
+    topology_id: str
+    name: str
+    created_at: str
+    node_count: int
+    edge_count: int
+    source_node_id: int
+    nodes: list[CustomTopologyNodeSchema]
+    edges: list[CustomTopologyEdgeSchema]
+
+
+class CustomTopologyListResponse(BaseModel):
+    topologies: list[CustomTopologyRecordResponse]
+
+
+class CustomTopologySimulationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    topology_name: str | None = Field(default=None, max_length=80)
+    nodes: list[CustomTopologyNodeSchema] = Field(min_length=2, max_length=MAX_CUSTOM_TOPOLOGY_NODES)
+    edges: list[CustomTopologyEdgeSchema] = Field(min_length=1, max_length=MAX_CUSTOM_TOPOLOGY_EDGES)
+    source_node_id: int = Field(default=0, ge=0, le=100000)
+    destination_node_id: int | None = Field(default=None, ge=0, le=100000)
+    message_id: str | None = Field(default=None, max_length=64)
+    payload_label: str | None = Field(default=None, max_length=120)
+    scenario: ScenarioCode = "B0"
+    seed: int = 11
+    epoch: int = Field(default=1, ge=0, lt=2**64)
+    ttl: int = Field(default=10, ge=0, le=1000)
+    transmission_delay: float = Field(default=1.0, ge=0.0, allow_inf_nan=False)
+    timing_jitter: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _validate_custom_sim(self) -> CustomTopologySimulationRequest:
+        if self.timing_jitter > self.transmission_delay:
+            raise ValueError("timing_jitter cannot exceed transmission_delay")
+        _validate_custom_topology_graph(
+            self.nodes,
+            self.edges,
+            self.source_node_id,
+            require_edge=True,
+        )
+        if self.destination_node_id is not None and self.destination_node_id not in {
+            n.id for n in self.nodes
+        }:
+            raise ValueError(f"Destination node {self.destination_node_id} does not exist in nodes")
+        self.message_id = _normalize_optional_label(self.message_id)
+        self.payload_label = _normalize_optional_label(self.payload_label)
+        return self
+
+
+class ObserverCustomSimulationSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    created_at: str
+    topology_name: str
+    node_count: int
+    scenario: ScenarioCode
+    seed: int
+    epoch: int
+    ttl: int
+    transmission_delay: float
+    timing_jitter: float
+    perspective: Literal["observer"] = "observer"
+
+
+class ObserverCustomSimulationListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    perspective: Literal["observer"] = "observer"
+    runs: list[ObserverCustomSimulationSummary]
+
+
+class EvaluatorCustomSimulationSummary(BaseModel):
+    run_id: str
+    created_at: str
+    topology_name: str
+    node_count: int
+    edge_count: int
+    scenario: ScenarioCode
+    source_node_id: int
+    destination_node_id: int | None = None
+    message_id: str = ""
+    payload_label: str | None = None
+    seed: int
+    epoch: int
+    ttl: int
+    transmission_delay: float
+    timing_jitter: float
+    perspective: Literal["evaluator_truth", "evaluator_overlay"]
+
+
+class EvaluatorCustomSimulationListResponse(BaseModel):
+    perspective: Literal["evaluator_truth", "evaluator_overlay"]
+    runs: list[EvaluatorCustomSimulationSummary]
+
+
+def _validate_custom_source_spec(
+    *,
+    custom_run_id: str | None,
+    nodes: list[CustomTopologyNodeSchema] | None,
+    edges: list[CustomTopologyEdgeSchema] | None,
+    source_node_id: int | None,
+) -> None:
+    if custom_run_id is not None:
+        cleaned = custom_run_id.strip()
+        if not cleaned or "/" in cleaned or "\\" in cleaned or ".." in cleaned:
+            raise ValueError("Invalid custom_run_id")
+        return
+    if nodes is None or edges is None:
+        raise ValueError("Provide either custom_run_id or explicit nodes and edges")
+    resolved_source = int(source_node_id) if source_node_id is not None else nodes[0].id
+    _validate_custom_topology_graph(nodes, edges, resolved_source, require_edge=True)
+
+
+class CustomTopologyComparisonRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    custom_run_id: str | None = Field(default=None, max_length=64)
+    nodes: list[CustomTopologyNodeSchema] | None = Field(
+        default=None, min_length=2, max_length=MAX_CUSTOM_TOPOLOGY_NODES
+    )
+    edges: list[CustomTopologyEdgeSchema] | None = Field(
+        default=None, min_length=1, max_length=MAX_CUSTOM_TOPOLOGY_EDGES
+    )
+    source_node_id: int | None = Field(default=None, ge=0, le=100000)
+    seed: int = 11
+    epoch: int = Field(default=1, ge=0, lt=2**64)
+    ttl: int = Field(default=10, ge=0, le=1000)
+    transmission_delay: float = Field(default=1.0, ge=0.0, allow_inf_nan=False)
+    timing_jitter: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _validate(self) -> CustomTopologyComparisonRequest:
+        if self.timing_jitter > self.transmission_delay:
+            raise ValueError("timing_jitter cannot exceed transmission_delay")
+        _validate_custom_source_spec(
+            custom_run_id=self.custom_run_id,
+            nodes=self.nodes,
+            edges=self.edges,
+            source_node_id=self.source_node_id,
+        )
+        return self
+
+
+class CustomTopologyInvestigationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    custom_run_id: str | None = Field(default=None, max_length=64)
+    nodes: list[CustomTopologyNodeSchema] | None = Field(
+        default=None, min_length=2, max_length=MAX_CUSTOM_TOPOLOGY_NODES
+    )
+    edges: list[CustomTopologyEdgeSchema] | None = Field(
+        default=None, min_length=1, max_length=MAX_CUSTOM_TOPOLOGY_EDGES
+    )
+    source_node_id: int | None = Field(default=None, ge=0, le=100000)
+    scenario: ScenarioCode = "B1"
+    seed: int = 11
+    epochs: list[int] = Field(
+        default_factory=lambda: [0, 1, 2, 3, 4],
+        min_length=2,
+        max_length=24,
+    )
+    ttl: int = Field(default=10, ge=0, le=1000)
+    transmission_delay: float = Field(default=1.0, ge=0.0, allow_inf_nan=False)
+    timing_jitter: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
+    timing_tolerance: float = Field(default=0.45, ge=0.0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _validate(self) -> CustomTopologyInvestigationRequest:
+        if any(e < 0 or e >= 2**64 for e in self.epochs):
+            raise ValueError("All epochs must satisfy 0 <= epoch < 2**64")
+        if len(set(self.epochs)) != len(self.epochs):
+            raise ValueError("Epochs must not contain duplicates")
+        if self.timing_jitter > self.transmission_delay:
+            raise ValueError("timing_jitter cannot exceed transmission_delay")
+        _validate_custom_source_spec(
+            custom_run_id=self.custom_run_id,
+            nodes=self.nodes,
+            edges=self.edges,
+            source_node_id=self.source_node_id,
+        )
+        return self
+
+
+class CustomTopologyTTLInferenceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    custom_run_id: str | None = Field(default=None, max_length=64)
+    nodes: list[CustomTopologyNodeSchema] | None = Field(
+        default=None, min_length=2, max_length=MAX_CUSTOM_TOPOLOGY_NODES
+    )
+    edges: list[CustomTopologyEdgeSchema] | None = Field(
+        default=None, min_length=1, max_length=MAX_CUSTOM_TOPOLOGY_EDGES
+    )
+    source_node_id: int | None = Field(default=None, ge=0, le=100000)
+    scenario: ScenarioCode = "B3"
+    seed: int = 11
+    epoch: int = Field(default=1, ge=0, lt=2**64)
+    num_messages: int = Field(default=6, ge=1, le=12)
+    ttl: int = Field(default=10, ge=0, le=1000)
+    transmission_delay: float = Field(default=1.0, ge=0.0, allow_inf_nan=False)
+    timing_jitter: float = Field(default=0.2, ge=0.0, allow_inf_nan=False)
+    delay_padding: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
+    timing_seed: int = 1000
+    workload_seed: int = 2000
+    mode: TTLInferenceMode = "unique_candidate_only"
+    max_parent_candidates: int | None = None
+
+    @model_validator(mode="after")
+    def _validate(self) -> CustomTopologyTTLInferenceRequest:
+        if self.timing_jitter > self.transmission_delay:
+            raise ValueError("timing_jitter cannot exceed transmission_delay")
+        if self.mode == "unique_candidate_only":
+            if self.max_parent_candidates is not None and self.max_parent_candidates != 1:
+                raise ValueError("unique_candidate_only requires max_parent_candidates == 1")
+        elif self.mode == "ambiguity_bounded":
+            if self.max_parent_candidates is not None and self.max_parent_candidates < 1:
+                raise ValueError("ambiguity_bounded requires max_parent_candidates >= 1")
+        else:
+            if self.max_parent_candidates is not None:
+                raise ValueError("all_candidates does not accept max_parent_candidates")
+        _validate_custom_source_spec(
+            custom_run_id=self.custom_run_id,
+            nodes=self.nodes,
+            edges=self.edges,
+            source_node_id=self.source_node_id,
+        )
+        return self
+
+
+class CustomTopologyTimingSweepRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    custom_run_id: str | None = Field(default=None, max_length=64)
+    nodes: list[CustomTopologyNodeSchema] | None = Field(
+        default=None, min_length=2, max_length=MAX_CUSTOM_TOPOLOGY_NODES
+    )
+    edges: list[CustomTopologyEdgeSchema] | None = Field(
+        default=None, min_length=1, max_length=MAX_CUSTOM_TOPOLOGY_EDGES
+    )
+    source_node_id: int | None = Field(default=None, ge=0, le=100000)
+    seed: int = 11
+    timing_jitter: float = Field(default=0.2, ge=0.0, allow_inf_nan=False)
+    tolerances: list[float] = Field(
+        default_factory=lambda: [0.0, 0.05, 0.1, 0.2, 0.3, 0.4, 0.45, 0.6, 0.8],
+        min_length=1,
+        max_length=32,
+    )
+    epochs: list[int] = Field(
+        default_factory=lambda: [0, 1, 2, 3, 4],
+        min_length=2,
+        max_length=24,
+    )
+    ttl: int = Field(default=10, ge=0, le=1000)
+    transmission_delay: float = Field(default=1.0, ge=0.0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _validate(self) -> CustomTopologyTimingSweepRequest:
+        if self.timing_jitter > self.transmission_delay:
+            raise ValueError("timing_jitter cannot exceed transmission_delay")
+        if any((not math.isfinite(t)) or t < 0.0 for t in self.tolerances):
+            raise ValueError("Tolerances must be finite and non-negative")
+        if len(set(self.epochs)) != len(self.epochs) or any(e < 0 or e >= 2**64 for e in self.epochs):
+            raise ValueError("Epochs must be unique integers in [0, 2**64)")
+        _validate_custom_source_spec(
+            custom_run_id=self.custom_run_id,
+            nodes=self.nodes,
+            edges=self.edges,
+            source_node_id=self.source_node_id,
+        )
         return self
 
 
@@ -278,7 +668,7 @@ class ObserverSimulationResponse(BaseModel):
 
     run_id: str
     perspective: Literal["observer"] = "observer"
-    config: SimulationCreateRequest
+    config: ObserverSimulationConfig
     nodes: list[ObserverNode]
     announcements: list[ObserverAnnouncement]
     inferred_edges: list[tuple[int, int]]
@@ -335,9 +725,31 @@ class EvaluatorTransmissionEvent(BaseModel):
     message_id: str
 
 
+class EvaluatorJourneyEvent(BaseModel):
+    seq: int
+    event_type: Literal["transmission", "reception", "forwarding", "suppression", "delivery"]
+    message_id: str
+    node: int
+    sender: int
+    receiver: int | None = None
+    sender_visible: str
+    ttl: int
+    time: float
+    is_destination: bool = False
+
+
 class EvaluatorSimulationResponse(BaseModel):
     run_id: str
     perspective: Literal["evaluator_truth", "evaluator_overlay"]
+    source_id: int = 0
+    destination_id: int | None = None
+    destination_reached: bool | None = None
+    destination_delivery_time: float | None = None
+    message_id: str = ""
+    payload_label: str | None = None
+    first_arrival_parent: dict[int, int] = Field(default_factory=dict)
+    first_arrival_tree_edges: list[tuple[int, int]] = Field(default_factory=list)
+    journey_events: list[EvaluatorJourneyEvent] = Field(default_factory=list)
     config: SimulationCreateRequest
     nodes: list[EvaluatorNode]
     ground_truth_edges: list[tuple[int, int]]

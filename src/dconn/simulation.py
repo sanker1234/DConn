@@ -63,6 +63,7 @@ def simulate_privacy_scenario(
     transmission_delay: float = 1.0,
     timing_jitter: float = 0.0,
     timing_seed: int = 42,
+    destination: int | None = None,
 ) -> PrivacySimulationResult:
     """
     Run one DConn privacy experiment.
@@ -98,6 +99,7 @@ def simulate_privacy_scenario(
         transmission_delay=transmission_delay,
         timing_jitter=timing_jitter,
         timing_seed=timing_seed,
+        destination=destination,
     )
 
     # Generate the application identity visible for each node.

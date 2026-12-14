@@ -21,7 +21,11 @@ from dconn_api.services.analytics import (
 from dconn_api.services.data_loader import (
     DATASET_SPECS,
     compute_research_metadata,
+    delete_custom_topology,
+    list_custom_topologies,
     load_all_datasets,
+    load_custom_topology,
+    save_custom_topology,
 )
 from dconn_api.sanitizer import (
     project_evaluator_identity_investigation,
@@ -38,7 +42,17 @@ from dconn_api.schemas import (
     ComparisonCreatedResponse,
     CustomStudyCreateRequest,
     CustomStudyJobResponse,
+    CustomTopologyComparisonRequest,
+    CustomTopologyCreateRequest,
+    CustomTopologyInvestigationRequest,
+    CustomTopologyListResponse,
+    CustomTopologyRecordResponse,
+    CustomTopologySimulationRequest,
+    CustomTopologyTTLInferenceRequest,
+    CustomTopologyTimingSweepRequest,
     EvaluatorComparisonResponse,
+    EvaluatorCustomSimulationListResponse,
+    EvaluatorCustomSimulationSummary,
     EvaluatorIdentityInvestigationResponse,
     EvaluatorSimulationResponse,
     EvaluatorTTLInferenceResponse,
@@ -47,6 +61,8 @@ from dconn_api.schemas import (
     IdentityInvestigationCreateRequest,
     IdentityInvestigationCreatedResponse,
     ObserverComparisonResponse,
+    ObserverCustomSimulationListResponse,
+    ObserverCustomSimulationSummary,
     ObserverIdentityInvestigationResponse,
     ObserverSimulationResponse,
     ObserverTTLInferenceResponse,
@@ -95,7 +111,7 @@ def create_app() -> FastAPI:
         CORSMiddleware,
         allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
         allow_credentials=True,
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
         allow_headers=["*"],
     )
 
@@ -633,6 +649,199 @@ def create_app() -> FastAPI:
                 detail=f"Unknown or missing Stage 4 figure '{filename}'",
             ) from exc
         return FileResponse(path=fig_path, media_type="image/png", filename=fig_path.name)
+
+    # ------------------------------------------------------------------
+    # Additive Custom Topology Save/Load & Explicit Simulation Routes
+    # ------------------------------------------------------------------
+
+    @app.get("/api/v1/custom-topologies", response_model=CustomTopologyListResponse)
+    def get_custom_topologies() -> CustomTopologyListResponse:
+        return CustomTopologyListResponse(
+            topologies=[
+                CustomTopologyRecordResponse(**item) for item in list_custom_topologies()
+            ]
+        )
+
+    @app.post(
+        "/api/v1/custom-topologies",
+        response_model=CustomTopologyRecordResponse,
+        status_code=status.HTTP_201_CREATED,
+    )
+    def create_custom_topology(req: CustomTopologyCreateRequest) -> CustomTopologyRecordResponse:
+        saved = save_custom_topology(
+            name=req.name,
+            nodes=[n.model_dump() for n in req.nodes],
+            edges=[e.model_dump() for e in req.edges],
+            source_node_id=req.source_node_id,
+        )
+        return CustomTopologyRecordResponse(**saved)
+
+    @app.get(
+        "/api/v1/custom-topologies/simulations",
+        response_model=ObserverCustomSimulationListResponse | EvaluatorCustomSimulationListResponse,
+    )
+    def list_custom_topology_simulations(
+        perspective: Perspective = Query(default="observer"),
+    ) -> ObserverCustomSimulationListResponse | EvaluatorCustomSimulationListResponse:
+        metas = store.list_custom_topology_simulations()
+        if perspective == "observer":
+            return ObserverCustomSimulationListResponse(
+                runs=[
+                    ObserverCustomSimulationSummary(
+                        run_id=m.run_id,
+                        created_at=m.created_at,
+                        topology_name=m.topology_name,
+                        node_count=m.node_count,
+                        scenario=m.scenario,  # type: ignore[arg-type]
+                        seed=m.seed,
+                        epoch=m.epoch,
+                        ttl=m.ttl,
+                        transmission_delay=m.transmission_delay,
+                        timing_jitter=m.timing_jitter,
+                    )
+                    for m in metas
+                ]
+            )
+        return EvaluatorCustomSimulationListResponse(
+            perspective=perspective,
+            runs=[
+                EvaluatorCustomSimulationSummary(
+                    run_id=m.run_id,
+                    created_at=m.created_at,
+                    topology_name=m.topology_name,
+                    node_count=m.node_count,
+                    edge_count=m.edge_count,
+                    scenario=m.scenario,  # type: ignore[arg-type]
+                    source_node_id=m.source_node_id,
+                    destination_node_id=m.destination_node_id,
+                    message_id=m.message_id,
+                    payload_label=m.payload_label,
+                    seed=m.seed,
+                    epoch=m.epoch,
+                    ttl=m.ttl,
+                    transmission_delay=m.transmission_delay,
+                    timing_jitter=m.timing_jitter,
+                    perspective=perspective,
+                )
+                for m in metas
+            ],
+        )
+
+    @app.post("/api/v1/custom-topologies/simulations", response_model=SimulationCreatedResponse)
+    def create_custom_topology_simulation(
+        req: CustomTopologySimulationRequest,
+        response: Response,
+    ) -> SimulationCreatedResponse:
+        rec, cached = store.create_custom_topology_simulation(req)
+        response.status_code = status.HTTP_200_OK if cached else status.HTTP_201_CREATED
+        return SimulationCreatedResponse(
+            run_id=rec.run_id,
+            created_at=rec.created_at,
+            cached=cached,
+            config=rec.config,
+        )
+
+    @app.post("/api/v1/custom-topologies/comparisons", response_model=ComparisonCreatedResponse)
+    def create_custom_topology_comparison(
+        req: CustomTopologyComparisonRequest,
+        response: Response,
+    ) -> ComparisonCreatedResponse:
+        try:
+            rec, cached = store.create_custom_topology_comparison(req)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        response.status_code = status.HTTP_200_OK if cached else status.HTTP_201_CREATED
+        return ComparisonCreatedResponse(
+            comparison_id=rec.comparison_id,
+            created_at=rec.created_at,
+            cached=cached,
+            config=rec.config,
+        )
+
+    @app.post(
+        "/api/v1/custom-topologies/investigations",
+        response_model=IdentityInvestigationCreatedResponse,
+    )
+    def create_custom_topology_investigation(
+        req: CustomTopologyInvestigationRequest,
+        response: Response,
+    ) -> IdentityInvestigationCreatedResponse:
+        try:
+            rec, cached = store.create_custom_topology_investigation(req)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        response.status_code = status.HTTP_200_OK if cached else status.HTTP_201_CREATED
+        return IdentityInvestigationCreatedResponse(
+            investigation_id=rec.investigation_id,
+            created_at=rec.created_at,
+            cached=cached,
+            config=rec.config,
+        )
+
+    @app.post("/api/v1/custom-topologies/ttl-inference", response_model=TTLInferenceCreatedResponse)
+    def create_custom_topology_ttl_inference(
+        req: CustomTopologyTTLInferenceRequest,
+        response: Response,
+    ) -> TTLInferenceCreatedResponse:
+        try:
+            rec, cached = store.create_custom_topology_ttl_inference(req)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        response.status_code = status.HTTP_200_OK if cached else status.HTTP_201_CREATED
+        return TTLInferenceCreatedResponse(
+            inference_id=rec.inference_id,
+            created_at=rec.created_at,
+            cached=cached,
+            config=rec.config,
+        )
+
+    @app.post("/api/v1/custom-topologies/timing-sweeps", response_model=TimingSweepCreatedResponse)
+    def create_custom_topology_timing_sweep(
+        req: CustomTopologyTimingSweepRequest,
+        response: Response,
+    ) -> TimingSweepCreatedResponse:
+        try:
+            rec, cached = store.create_custom_topology_timing_sweep(req)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        response.status_code = status.HTTP_200_OK if cached else status.HTTP_201_CREATED
+        return TimingSweepCreatedResponse(
+            sweep_id=rec.sweep_id,
+            created_at=rec.created_at,
+            cached=cached,
+            config=rec.config,
+        )
+
+    @app.get(
+        "/api/v1/custom-topologies/{topology_id}",
+        response_model=CustomTopologyRecordResponse,
+    )
+    def get_custom_topology(topology_id: str) -> CustomTopologyRecordResponse:
+        try:
+            record = load_custom_topology(topology_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if record is None:
+            raise HTTPException(status_code=404, detail=f"Custom topology '{topology_id}' not found")
+        return CustomTopologyRecordResponse(**record)
+
+    @app.delete("/api/v1/custom-topologies/{topology_id}")
+    def remove_custom_topology(topology_id: str) -> dict[str, Any]:
+        try:
+            deleted = delete_custom_topology(topology_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if not deleted:
+            raise HTTPException(status_code=404, detail=f"Custom topology '{topology_id}' not found")
+        return {"deleted": True, "topology_id": topology_id}
 
     return app
 

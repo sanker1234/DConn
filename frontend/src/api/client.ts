@@ -6,6 +6,13 @@ import type {
   CustomRunMetadata,
   CustomStudyConfig,
   CustomStudyJobResponse,
+  CustomTopologyComparisonRequest,
+  CustomTopologyCreateRequest,
+  CustomTopologyInvestigationRequest,
+  CustomTopologyRecord,
+  CustomTopologySimulationRequest,
+  CustomTopologyTTLInferenceRequest,
+  CustomTopologyTimingSweepRequest,
   DatasetKey,
   DatasetQueryResponse,
   HealthResponse,
@@ -14,6 +21,7 @@ import type {
   MetadataResponse,
   Perspective,
   ScopedComparisonResponse,
+  ScopedCustomSimulationSummary,
   ScopedIdentityInvestigationResponse,
   ScopedSimulationResponse,
   ScopedTTLInferenceResponse,
@@ -289,4 +297,94 @@ export async function fetchTTLInference(
     `/api/v1/ttl-inference/${encodeURIComponent(inferenceId)}?${params.toString()}`,
   );
   return parseJsonOrThrow<ScopedTTLInferenceResponse>(res);
+}
+
+export async function fetchCustomTopologies(): Promise<CustomTopologyRecord[]> {
+  const res = await fetch("/api/v1/custom-topologies");
+  const body = await parseJsonOrThrow<{ topologies: CustomTopologyRecord[] }>(res);
+  return body.topologies;
+}
+
+export async function saveCustomTopology(
+  payload: CustomTopologyCreateRequest,
+): Promise<CustomTopologyRecord> {
+  const res = await fetch("/api/v1/custom-topologies", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow<CustomTopologyRecord>(res);
+}
+
+export async function deleteCustomTopology(
+  topologyId: string,
+): Promise<{ deleted: boolean; topology_id: string }> {
+  const res = await fetch(`/api/v1/custom-topologies/${encodeURIComponent(topologyId)}`, {
+    method: "DELETE",
+  });
+  return parseJsonOrThrow<{ deleted: boolean; topology_id: string }>(res);
+}
+
+export async function createCustomTopologySimulation(
+  payload: CustomTopologySimulationRequest,
+): Promise<SimulationCreatedResponse> {
+  const res = await fetch("/api/v1/custom-topologies/simulations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow<SimulationCreatedResponse>(res);
+}
+
+export async function fetchCustomTopologySimulations(
+  perspective: Perspective,
+): Promise<ScopedCustomSimulationSummary[]> {
+  const params = new URLSearchParams({ perspective });
+  const res = await fetch(`/api/v1/custom-topologies/simulations?${params.toString()}`);
+  const body = await parseJsonOrThrow<{ runs: ScopedCustomSimulationSummary[] }>(res);
+  return body.runs;
+}
+
+export async function createCustomTopologyComparison(
+  payload: CustomTopologyComparisonRequest,
+): Promise<ComparisonCreatedResponse> {
+  const res = await fetch("/api/v1/custom-topologies/comparisons", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow<ComparisonCreatedResponse>(res);
+}
+
+export async function createCustomTopologyInvestigation(
+  payload: CustomTopologyInvestigationRequest,
+): Promise<IdentityInvestigationCreatedResponse> {
+  const res = await fetch("/api/v1/custom-topologies/investigations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow<IdentityInvestigationCreatedResponse>(res);
+}
+
+export async function createCustomTopologyTTLInference(
+  payload: CustomTopologyTTLInferenceRequest,
+): Promise<TTLInferenceCreatedResponse> {
+  const res = await fetch("/api/v1/custom-topologies/ttl-inference", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow<TTLInferenceCreatedResponse>(res);
+}
+
+export async function createCustomTopologyTimingSweep(
+  payload: CustomTopologyTimingSweepRequest,
+): Promise<TimingSweepCreatedResponse> {
+  const res = await fetch("/api/v1/custom-topologies/timing-sweeps", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow<TimingSweepCreatedResponse>(res);
 }

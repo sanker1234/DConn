@@ -2,6 +2,10 @@ import { Pause, Play, RotateCcw, SkipBack, SkipForward } from "lucide-react";
 import { useMemo } from "react";
 import type { ScopedSimulationResponse } from "../../types/api";
 import { useWorkbenchStore } from "../../store/workbenchStore";
+import {
+  getOrderedTimelineEvents,
+  resolveActiveStepEvent,
+} from "../../utils/journeyFocus";
 
 interface PlaybackBarProps {
   data: ScopedSimulationResponse;
@@ -13,15 +17,28 @@ export function PlaybackBar({ data, timelineMax }: PlaybackBarProps) {
   const setPlaying = useWorkbenchStore((s) => s.setPlaying);
   const simTime = useWorkbenchStore((s) => s.simTime);
   const setSimTime = useWorkbenchStore((s) => s.setSimTime);
+  const selectedEventIdx = useWorkbenchStore((s) => s.selectedEventIdx);
+  const selectEvent = useWorkbenchStore((s) => s.selectEvent);
   const speed = useWorkbenchStore((s) => s.speed);
   const setSpeed = useWorkbenchStore((s) => s.setSpeed);
   const resetPlayback = useWorkbenchStore((s) => s.resetPlayback);
 
+  const journeyEvents = data.perspective !== "observer" ? data.journey_events : undefined;
+
   const distinctTimes = useMemo(() => {
     const set = new Set<number>();
     for (const tx of data.transmissions) set.add(tx.time);
+    if (journeyEvents) {
+      for (const je of journeyEvents) set.add(je.time);
+    }
     return Array.from(set).sort((a, b) => a - b);
-  }, [data.transmissions]);
+  }, [data.transmissions, journeyEvents]);
+
+  const orderedEvents = useMemo(() => getOrderedTimelineEvents(data), [data]);
+  const stepResolution = useMemo(
+    () => resolveActiveStepEvent(data, simTime, selectedEventIdx),
+    [data, simTime, selectedEventIdx],
+  );
 
   const counts = useMemo(() => {
     let done = 0;
@@ -42,14 +59,20 @@ export function PlaybackBar({ data, timelineMax }: PlaybackBarProps) {
 
   const stepForward = () => {
     setPlaying(false);
-    const next = distinctTimes.find((t) => t > simTime + 1e-4);
-    setSimTime(next !== undefined ? Math.min(timelineMax, next + 0.05) : 0);
+    if (orderedEvents.length === 0) return;
+    const curIdx = stepResolution.index;
+    const nextIdx = curIdx >= 0 && curIdx + 1 < orderedEvents.length ? curIdx + 1 : 0;
+    const nextEv = orderedEvents[nextIdx];
+    selectEvent(nextEv.seq, Math.min(timelineMax, nextEv.time), nextEv.nodeKey);
   };
 
   const stepBackward = () => {
     setPlaying(false);
-    const prev = [...distinctTimes].reverse().find((t) => t < simTime - 0.08);
-    setSimTime(prev !== undefined ? prev : 0);
+    if (orderedEvents.length === 0) return;
+    const curIdx = stepResolution.index;
+    const prevIdx = curIdx > 0 ? curIdx - 1 : 0;
+    const prevEv = orderedEvents[prevIdx];
+    selectEvent(prevEv.seq, Math.min(timelineMax, prevEv.time), prevEv.nodeKey);
   };
 
   return (
@@ -144,14 +167,15 @@ export function PlaybackBar({ data, timelineMax }: PlaybackBarProps) {
         />
       </div>
 
-      <div className="mono" style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 10.5 }}>
+      <div className="mono wb-clock-readout">
         <span style={{ color: "var(--text)", fontWeight: 600 }}>
-          Sim Time: {simTime.toFixed(4)} u
+          t={simTime.toFixed(4)}u
         </span>
+        <span style={{ color: "var(--border-strong)" }}>|</span>
         <span style={{ color: "var(--text-dim)" }}>
-          Done: {counts.done} · Act: {counts.active} · Wait: {counts.pending}
+          Done:{counts.done} · Act:{counts.active} · Wait:{counts.pending}
         </span>
-        <span style={{ color: "var(--text-muted)", fontSize: 9.5 }}>
+        <span style={{ color: "var(--text-muted)", fontSize: 10 }}>
           Trace replay != physical BLE timing
         </span>
       </div>

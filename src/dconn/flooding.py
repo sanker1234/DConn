@@ -15,6 +15,11 @@ class FloodResult:
     transmissions: list[dict] = field(default_factory=list)
     duplicate_drops: int = 0
     delivery_times: dict[int, float] = field(default_factory=dict)
+    destination: int | None = None
+    # Evaluator-only provenance & chronological journey trace. Never expose to Observer.
+    first_arrival_parent: dict[int, int] = field(default_factory=dict)
+    first_arrival_tree_edges: set[tuple[int, int]] = field(default_factory=set)
+    journey_events: list[dict] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -214,6 +219,7 @@ def simulate_flood(
     transmission_delay: float = 1.0,
     timing_jitter: float = 0.0,
     timing_seed: int = 42,
+    destination: int | None = None,
 ) -> FloodResult:
     """
     Simulate basic message flooding in an undirected mesh.
@@ -231,6 +237,14 @@ def simulate_flood(
 
     if source not in graph:
         raise ValueError("Source node does not exist in the graph")
+
+    if destination is not None:
+        if (
+            not isinstance(destination, int)
+            or isinstance(destination, bool)
+            or destination not in graph
+        ):
+            raise ValueError("Destination node does not exist in the graph")
 
     if not isinstance(ttl, int) or isinstance(ttl, bool) or ttl < 0:
         raise ValueError("TTL must be a non-negative integer")
@@ -268,6 +282,7 @@ def simulate_flood(
     result = FloodResult(
         message_id=message_id,
         source=source,
+        destination=destination,
     )
 
     # Nodes that have already processed this message.
@@ -275,6 +290,35 @@ def simulate_flood(
 
     result.delivered_nodes.add(source)
     result.delivery_times[source] = 0.0
+
+    def _record_journey(
+        *,
+        event_type: str,
+        node: int,
+        sender: int,
+        receiver: int | None,
+        remaining_ttl: int,
+    ) -> None:
+        result.journey_events.append({
+            "seq": len(result.journey_events) + 1,
+            "event_type": event_type,
+            "message_id": message_id,
+            "node": node,
+            "sender": sender,
+            "receiver": receiver,
+            "ttl": remaining_ttl,
+            "time": env.now,
+            "is_destination": destination is not None and (receiver == destination or node == destination),
+        })
+
+    if destination is not None and destination == source:
+        _record_journey(
+            event_type="delivery",
+            node=source,
+            sender=source,
+            receiver=source,
+            remaining_ttl=ttl,
+        )
 
     def transmit(sender: int, receiver: int, remaining_ttl: int):
         result.transmissions.append({
@@ -284,6 +328,13 @@ def simulate_flood(
             "ttl": remaining_ttl,
             "time": env.now,
         })
+        _record_journey(
+            event_type="transmission",
+            node=sender,
+            sender=sender,
+            receiver=receiver,
+            remaining_ttl=remaining_ttl,
+        )
 
         # Apply reproducible variation to the transmission delay.
         actual_delay = transmission_delay
@@ -299,11 +350,37 @@ def simulate_flood(
         # Drop duplicate messages.
         if receiver in seen:
             result.duplicate_drops += 1
+            _record_journey(
+                event_type="suppression",
+                node=receiver,
+                sender=sender,
+                receiver=receiver,
+                remaining_ttl=remaining_ttl,
+            )
             return
 
         seen.add(receiver)
         result.delivered_nodes.add(receiver)
         result.delivery_times[receiver] = env.now
+        result.first_arrival_parent[receiver] = sender
+        if sender != receiver:
+            result.first_arrival_tree_edges.add(tuple(sorted((sender, receiver))))
+
+        _record_journey(
+            event_type="reception",
+            node=receiver,
+            sender=sender,
+            receiver=receiver,
+            remaining_ttl=remaining_ttl,
+        )
+        if destination is not None and receiver == destination:
+            _record_journey(
+                event_type="delivery",
+                node=receiver,
+                sender=sender,
+                receiver=receiver,
+                remaining_ttl=remaining_ttl,
+            )
 
         # Stop forwarding when TTL reaches zero.
         if remaining_ttl <= 0:
@@ -311,6 +388,13 @@ def simulate_flood(
 
         for neighbour in sorted(graph.neighbors(receiver)):
             if neighbour != sender:
+                _record_journey(
+                    event_type="forwarding",
+                    node=receiver,
+                    sender=receiver,
+                    receiver=neighbour,
+                    remaining_ttl=remaining_ttl - 1,
+                )
                 env.process(
                     transmit(
                         receiver,

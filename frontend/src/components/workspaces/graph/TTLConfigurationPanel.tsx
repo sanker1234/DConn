@@ -15,6 +15,8 @@ interface TTLConfigurationPanelProps {
   queryError: Error | null;
   perspective: Perspective;
   disclosureMode?: "ordinary_list" | "minimum_disclosure_token";
+  customModeActive?: boolean;
+  customNodeCount?: number;
   onChangeDraft: (next: TTLInferenceConfig) => void;
   onSubmit: () => void;
 }
@@ -26,6 +28,8 @@ export function TTLConfigurationPanel({
   queryError,
   perspective,
   disclosureMode,
+  customModeActive = false,
+  customNodeCount,
   onChangeDraft,
   onSubmit,
 }: TTLConfigurationPanelProps) {
@@ -76,7 +80,8 @@ export function TTLConfigurationPanel({
               style={{ width: 52 }}
               min={2}
               max={100}
-              value={draft.node_count}
+              disabled={customModeActive}
+              value={customModeActive && customNodeCount !== undefined ? customNodeCount : draft.node_count}
               onChange={(e) =>
                 onChangeDraft({ ...draft, node_count: Number(e.target.value) })
               }
@@ -119,6 +124,7 @@ export function TTLConfigurationPanel({
               min={0}
               max={1}
               step={0.05}
+              disabled={customModeActive}
               value={draft.extra_edge_probability}
               onChange={(e) =>
                 onChangeDraft({

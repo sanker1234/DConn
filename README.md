@@ -26,10 +26,10 @@ Detailed problem framing and assumptions are documented in [docs/research-proble
 **Main Research Objective:** To design, simulate, and empirically evaluate an epoch-based dynamic application identity and restricted neighbour disclosure scheme within a reproducible discrete-event mesh workbench under strict passive-observer separation.
 
 **Specific Objectives:**
-1. Implement deterministic per-epoch HMAC-SHA256 pseudonym derivation (`src/dconn/identity.py`) and domain-separated minimum-disclosure announcement tokens (`src/dconn/neighbour_policy.py`).
-2. Construct a discrete-event multi-hop flooding and passive-observation simulator (`src/dconn/flooding.py`, `src/dconn/observer.py`, `src/dconn/simulation.py`) enforcing separation between observer-visible captures and evaluator ground truth.
-3. Quantify direct identity linkability, traffic-fingerprint correlation (`exact_traffic`, `approximate_traffic`), and announcement-based graph reconstruction in canonical multi-seed studies across `B0–B3`, mesh sizes (`10, 50, 100`), seeds (`11, 22, 33, 44, 55`), and timing jitter (`0.0, 0.2`), alongside supplementary single-run engine measurements of simulated flooding delivery and latency.
-4. Provide an interactive research workbench (`FastAPI` + `React` + `Streamlit` fallback) with verified server-side observer scoping for inspecting topology reconstruction, cross-epoch identity transitions, and timing telemetry.
+1. Implement deterministic per-epoch HMAC-SHA256 pseudonym derivation ([src/dconn/identity.py](src/dconn/identity.py)) and domain-separated minimum-disclosure announcement tokens ([src/dconn/neighbour_policy.py](src/dconn/neighbour_policy.py)).
+2. Construct a discrete-event multi-message flooding simulator ([src/dconn/flooding.py](src/dconn/flooding.py), [src/dconn/simulation.py](src/dconn/simulation.py)) featuring shared `SimPy` clock scheduling, TTL-limited forwarding, duplicate suppression, and evaluator-only first-arrival provenance (`first_arrival_parent`, `first_arrival_tree_edges`, and chronological `journey_events`).
+3. Evaluate passive-observer attacks (`direct`, `exact_traffic`, `approximate_traffic`, message-aware workload correlation, `announcement_only` graph reconstruction, and `ttl_causality` inference) in [src/dconn/correlation.py](src/dconn/correlation.py) and [src/dconn/observer.py](src/dconn/observer.py) across canonical multi-seed studies (`B0–B3`, mesh sizes `10, 50, 100`, seeds `11, 22, 33, 44, 55`, and timing jitter `0.0, 0.2`).
+4. Provide an interactive six-workspace research workbench (`FastAPI` + `React` + `Streamlit` fallback) supporting `Mesh Simulator`, `Custom Topology`, `Experiments`, `Identity Lab`, `Graph Forensics`, `Timing & Data`, and `Message Journey & Event Timeline` with strict server-side Observer/Evaluator separation.
 
 ---
 
@@ -39,6 +39,18 @@ Detailed problem framing and assumptions are documented in [docs/research-proble
 | :--- | :--- | :--- |
 | **Dynamic application identity** | `generate_dynamic_identity` in [src/dconn/identity.py](src/dconn/identity.py) and `generate_simulation_secrets` in [src/dconn/simulation.py](src/dconn/simulation.py) | Each simulated node receives its own deterministic 256-bit secret (`node_secrets[node]`) for pseudonym generation (`shared_secret` argument), deriving a 16-byte (32-hex-char) pseudonym per 64-bit unsigned `epoch` via `HMAC-SHA256(node_secret, b"DConn/application-identity/v1" + epoch_bytes)[:16]`. Key exchange, distribution, synchronization, and re-keying are not implemented. |
 | **Restricted neighbour disclosure** | `generate_announcement_id` and `create_announcement` in [src/dconn/neighbour_policy.py](src/dconn/neighbour_policy.py); `simulate_privacy_scenario` in [src/dconn/simulation.py](src/dconn/simulation.py); `ObserverAnnouncement` in [src/dconn_api/schemas.py](src/dconn_api/schemas.py) | `create_announcement()` derives a domain-separated `announcement_id` (`b"DConn/announcement-identity/v1"`) and returns `{"announcement_id", "epoch", "protocol_version": 1}`. The simulator and API serialize restricted Observer announcements as `{"identity": announcement_id, "epoch", "protocol_version": 1, "announcement_id"}` with `neighbours` omitted. |
+| **Multi-message flooding & provenance** | `MultiMessageFloodResult`, `MessageScheduleItem`, `simulate_flooding` in [src/dconn/flooding.py](src/dconn/flooding.py) | Executes single- and multi-message floods on a shared `SimPy` simulation clock with configurable `TTL`, duplicate-message suppression (`DROP`), per-node `first_arrival_parent` forwarding trees, and destination delivery tracking (`journey_events`). |
+
+### Passive Observer Attack Suite
+
+Implemented in [src/dconn/correlation.py](src/dconn/correlation.py) and [src/dconn/observer.py](src/dconn/observer.py):
+
+- **Direct identity matching (`correlate_direct_identities`):** Links identical visible sender identifiers across epochs (`1.0000` F1 under static identities `B0`/`B2`, `0.0000` under per-epoch HMAC rotation `B1`/`B3`).
+- **Exact traffic correlation (`correlate_epochs`):** Matches per-epoch transmission bursts using `(tx_count, ttl_sequence, timestamps, intervals)`.
+- **Approximate traffic correlation (`correlate_epochs_approximate`):** Matches signatures using `(tx_count, ttl_sequence)` and inter-transmission intervals within configurable tolerance `timing_tolerance` (`δ`).
+- **Message-aware traffic correlation (`correlate_workload_epochs_exact`, `correlate_workload_epochs_approximate`):** Segments multi-message epochs by `message_id` (`extract_message_grouped_signatures`) to evaluate identity correlation across varying-source workloads (Stage 4 datasets under `results/stage4/`).
+- **Announcement-only graph reconstruction:** Parses explicit `neighbours[]` lists exposed in `B0`/`B1` announcements (`1.0000` F1 under ordinary disclosure; `0.0000` when omitted in `B2`/`B3`).
+- **TTL-causality inference (`infer_edges_ttl_causality`):** Infers directional parent candidate sets `P(v)` from `(sender_visible, message_id, ttl, time)` observations within the delay window across three modes (`unique_candidate_only`, `ambiguity_bounded`, `all_candidates`). **Important:** TTL inference yields **candidate causal links** (and fractional edge support weights, not physical edge probabilities) rather than confirmed physical edges, and separates evaluation against Target 1 (`first_arrival_forwarding_edges`) and Target 2 (`physical_graph_edges`). In addition, `pool_ttl_causality_across_epochs` (Phase 6A.2 pilot) supports multi-epoch TTL candidate accumulation in [experiments/run_stage6_multi_epoch_ttl_pooling.py](experiments/run_stage6_multi_epoch_ttl_pooling.py).
 
 ---
 
@@ -86,11 +98,26 @@ Defined in `SCENARIOS` inside [src/dconn/experiments.py](src/dconn/experiments.p
 
 ## 8. Main Application Workspaces
 
-1. **Mesh Simulator:** Interactive 2D Planar, 2.5D Isometric, and 3D Orbit network topology simulator with packet-transmission playback, node/edge inspection, and synchronized Event Console.
-2. **Experiments:** Multi-scenario `B0–B3` matrix comparing communication performance vs. privacy leakage, canonical parameter sweeps, and isolated custom studies (`results/processed/custom_runs/`).
-3. **Identity Lab:** Cross-epoch identity swimlane timeline comparing `direct`, `exact_traffic`, and `approximate_traffic` matching with deterministic traffic-signature inspection.
-4. **Graph Forensics:** Interactive link-analysis canvas classifying `TP`, `FP`, and `FN` edges in Evaluator mode and inspecting backend `neighbours[]` announcement evidence.
-5. **Timing & Data:** Transmission timestamp and inter-TX interval distributions, `SimPy` timing-tolerance sweeps, and searchable read-only canonical CSV exploration with unrounded CSV/JSON export.
+DConn's primary React/TypeScript workbench (`frontend/`) preserves a neutral Qt/Qtenv-inspired light workstation theme across six workspaces, backed by three server-scoped views (`Observer (Public)`, `Evaluator Truth`, `Compare Overlay`):
+
+1. **Mesh Simulator:** Interactive `2D Planar`, `2.5D Iso`, and `3D Orbit` network topology viewport (with automatic 2D SVG Canvas fallback if WebGL is unavailable), Object Navigator, Contextual Inspector, playback scrubber (`Run`, `Pause`, `Step`, `Reset`), and synchronized `Message Journey Timeline`.
+2. **Custom Topology:** Interactive SVG graph editor for placing/dragging nodes, connecting and deleting links (blocking self-loops and duplicate edges), saving and reloading topologies (`/api/v1/custom-topologies`), running `B0–B3` message simulations on user-defined graphs (`/api/v1/custom-topologies/simulations`), and launching downstream analyses across Experiments, Identity Lab, Graph Forensics, and Timing & Data.
+3. **Experiments:** Multi-scenario `B0–B3` comparison matrix (standard or custom-topology `B0–B3` runs), canonical parameter sweeps, Stage 4 Benchmarks (rendering live dynamic CSV-backed comparison and scaling charts computed from `workload_correlation_summary.csv` and `ttl_inference_summary.csv`, without the legacy static PNG figure gallery), and isolated background custom studies (`results/processed/custom_runs/`).
+4. **Identity Lab:** Multi-epoch identity swimlane timeline comparing `Direct Same-ID`, `Exact Traffic Fingerprint`, and `Approx. Traffic Fingerprint` matching, matched static-vs-dynamic comparisons (`B0` vs `B1`, `B2` vs `B3`), collision-group diagnostics, and perspective-isolated CSV/JSON export.
+5. **Graph Forensics:** Interactive reconstruction canvases supporting both **Announcement-Only (Stage 1)** and **TTL-Causality (Stage 3)** (`unique_candidate_only`, `ambiguity_bounded`, `all_candidates`), separate Target 1 (`first_arrival_forwarding_edges`) vs. Target 2 (`physical_graph_edges`) evaluation matrices, observation evidence navigation, and custom-topology run inspection.
+6. **Timing & Data:** Transmission timestamp and inter-TX interval distributions, `SimPy` timing-tolerance sweeps, single-run telemetry, and a paginated read-only Data Explorer over canonical Stage 1–4 CSV datasets with unrounded exports.
+
+### Message Journey, Event Timeline & Journey Focus
+
+Both **Mesh Simulator** and **Custom Topology** support end-to-end message propagation configuration and inspection:
+
+- **Message Configuration:** Select a flooding **Source (`Src`)**, optional **Intended Destination (`Dst`)** (`None (Broadcast)` or any valid node ID), optional **Message ID (`Msg ID`)**, and optional Evaluator-only **Payload label**.
+- **Chronological Event Timeline:** Records ordered discrete-event simulation steps: `TX` (transmission), `RX` (reception), `FWD` (forwarding), `DROP` (duplicate-message suppression), and `DEL` (destination delivery), with type/TTL/status filtering and click-to-seek synchronization.
+- **Journey Focus Visualization Modes:**
+  - `Destination Path` *(default)*: Highlights the actual Evaluator first-arrival forwarding chain (`Src -> ... -> Dst`), hop count, and delivery time while fading off-path nodes and edges (or reporting unreachable status).
+  - `Full Flooding`: Shows complete flooding propagation, first-arrival forwarding tree branches, and `DROP` suppression rings.
+  - `Step-by-Step`: Steps chronologically through tied-timestamp and causal events across the viewport and timeline.
+- **Observer / Evaluator Separation:** Server-side sanitization ([src/dconn_api/sanitizer.py](src/dconn_api/sanitizer.py)) strips receiver IDs, `first_arrival_parent`, `first_arrival_tree_edges`, `journey_events`, payload labels, and ground-truth edges before `Observer (Public)` responses leave FastAPI, allowing only observer-visible transmissions (`TX` broadcast pulse) and announcements.
 
 ---
 
@@ -103,13 +130,16 @@ DConn/
 ├── experiments/            # Canonical study scripts and figure generators
 ├── frontend/               # React 19 + TypeScript + Three.js workbench
 ├── results/
-│   ├── *.csv               # Canonical correlation and graph reconstruction CSVs
-│   ├── figures/            # Generated 300 DPI matplotlib PNG charts
-│   └── processed/          # Isolated custom_runs/ output directory
+│   ├── *.csv               # Canonical Stage 1 correlation and graph reconstruction CSVs
+│   ├── figures/            # Generated Stage 1 300 DPI matplotlib PNG charts
+│   ├── provenance/         # Retrospective provenance manifests (schema dconn.provenance/v1)
+│   ├── processed/          # Isolated custom_runs/ and custom_topologies/ outputs
+│   └── stage4/             # Canonical Stage 4 workload & TTL inference CSVs and PNG artifacts
 ├── src/
 │   ├── dconn/              # Core simulation engine, privacy controls, attacks, metrics
 │   └── dconn_api/          # FastAPI server, Pydantic schemas, observer sanitizer
-├── tests/                  # Pytest unit, API contract, parity, and observer security tests
+├── tests/                  # Pytest unit, API contract, parity, custom topology, and security tests
+├── USER_GUIDE.md           # Step-by-step workbench user manual
 ├── pyproject.toml          # Package metadata and pytest configuration
 └── requirements.txt        # Pinned Python dependencies
 ```
@@ -198,25 +228,44 @@ python experiments/generate_visualizations.py
 # Full Python test suite (simulation engine, metrics, API contracts, parity, observer isolation)
 .venv/bin/pytest -q
 
-# Frontend TypeScript check and Vite production bundle
+# Verify research provenance manifests against canonical CSV/PNG checksums
+.venv/bin/python -m dconn_api.services.provenance --check
+
+# Frontend TypeScript check, Node unit tests, and Vite production bundle
+./frontend/node_modules/.bin/tsc -p frontend/tsconfig.json --noEmit
+node --test frontend/tests/*.test.*
 cd frontend && npm run build
 ```
 
 ---
 
-## 12. Research Scope and Limitations
+## 12. Phase Roadmap Status
 
-DConn is a **BLE-inspired discrete-event simulation** implemented with `SimPy` and `NetworkX`; it is **not** a physical Bluetooth Low Energy RF or hardware link-layer testbed. Key boundaries include:
-- Dynamic application identities defeat only direct visible-ID string matching; traffic-fingerprint correlation remains effective across `B0–B3`.
-- Physical BLE link-layer MAC / Resolvable Private Addresses (RPAs) are not represented in the simulator, and synchronized RPA rotation is not implemented or tested; link-layer address privacy is an external requirement for any future physical deployment. Physical RF channels, collisions, MTU segmentation, and radio contention are also outside the simulation scope.
-- Single-timestamp logging of sibling transmissions causes zero intra-node intervals in the current flooding engine, making `approximate_traffic` insensitive to timing jitter and tolerance sweeps.
-- A formal literature review and verified academic bibliography have not yet been compiled in this repository and remain required prior to final thesis/paper submission.
+| Phase | Status | Scope Summary |
+| :--- | :--- | :--- |
+| **Phases 1–5** | **Complete** | Discrete-event flooding & `B0–B3` baselines, Stage 1–4 canonical studies, provenance manifests (`results/provenance/`), React/FastAPI workbench (6 workspaces), Message Journey & Journey Focus, Custom Topology, and security/API hardening. |
+| **Phase 6A** | **Implemented; pilot evaluation ongoing** | Multi-epoch TTL-causality topology pooling (`pool_ttl_causality_across_epochs`, `run_multi_epoch_ttl_pooling_study`, [experiments/run_stage6_multi_epoch_ttl_pooling.py](experiments/run_stage6_multi_epoch_ttl_pooling.py)). |
+| **Phase 6B** | **Specification approved; implementation pending** | Software-simulated private peer & neighbour discovery design (`docs`/design specification reviewed; code not yet implemented). |
+| **Phase 6C** | **Planned, not approved** | Future mutual authentication / session continuity extensions. |
+| **Phase 7** | **Pending** | Subsequent evaluation and documentation stages. |
+
+---
+
+## 13. Research Scope and Limitations
+
+DConn is a **software-only BLE-inspired discrete-event simulation** implemented with Python, `SimPy`, and `NetworkX`; it is **not** a physical Bluetooth Low Energy RF testbed and includes no physical Bluetooth hardware, radio propagation, RSSI measurement, or hardware validation. Key boundaries include:
+- Dynamic application identities use domain-separated HMAC-SHA256 pseudonyms at the simulation application layer and defeat only direct visible-ID string matching; passive traffic-fingerprint correlation (timing, burst counts, TTL patterns, message workloads) remains effective across `B0–B3`.
+- Application pseudonyms are not BLE link-layer MAC or Resolvable Private Address (RPA) rotation, which are not modeled in the simulator and remain external requirements for real deployments. Physical RF channels, collisions, MTU segmentation, and radio contention are outside the simulation scope.
+- TTL-causality inference (`infer_edges_ttl_causality`) yields **candidate causal links** (often ambiguous across multiple candidate parents), not confirmed physical graph edges; fractional weights denote inverse candidate-set sizing (`1 / |P|`), not calibrated physical adjacency probabilities.
+- Strict Observer/Evaluator separation is enforced: passive Observer views cannot access Evaluator-only ground truth (`receiver`, `first_arrival_parent`, `identity_to_node`, `ground_truth_edges`, payload labels, or TP/FP/FN metrics).
+- Single-timestamp logging of sibling transmissions causes zero intra-node intervals in canonical epoch runs without per-message grouping, making legacy `approximate_traffic` insensitive to timing jitter and tolerance sweeps.
+- A formal literature review and verified academic bibliography remain required prior to formal thesis/paper submission.
 
 See [docs/limitations.md](docs/limitations.md) and [docs/results-interpretation.md](docs/results-interpretation.md) for the complete technical analysis.
 
 ---
 
-## 13. Detailed Research Documents
+## 14. Detailed Research Documents
 
 - [Complete User Guide](USER_GUIDE.md) — Step-by-step workbench manual covering all workspaces, scenarios `B0–B3`, controls, metrics, practical experiments, and troubleshooting.
 - [Research Problem, Objectives & Assumptions](docs/research-problem.md)

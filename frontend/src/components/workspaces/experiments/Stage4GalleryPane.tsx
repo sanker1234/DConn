@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ExternalLink, Image as ImageIcon, ShieldAlert, X, ZoomIn } from "lucide-react";
-import { fetchStage4Dataset, fetchStage4Figures } from "../../../api/client";
-import type { ScenarioCode, Stage4FigureInfo } from "../../../types/api";
+import { ShieldAlert } from "lucide-react";
+import { fetchStage4Dataset } from "../../../api/client";
+import type { ScenarioCode } from "../../../types/api";
 import { STUDIO_CHART_COLORS } from "../../../utils/workspaceHelpers";
 import { GroupedBarChart, MultiLineChart } from "../../charts/ResearchCharts";
 
@@ -12,24 +12,6 @@ export function Stage4GalleryPane() {
   const [selectedN, setSelectedN] = useState<number>(50);
   const [selectedJitter, setSelectedJitter] = useState<number>(0.2);
   const [lineView, setLineView] = useState<"workload" | "ttl">("workload");
-  const [zoomedFigure, setZoomedFigure] = useState<Stage4FigureInfo | null>(null);
-
-  useEffect(() => {
-    if (!zoomedFigure) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setZoomedFigure(null);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [zoomedFigure]);
-
-  const figuresQuery = useQuery({
-    queryKey: ["stage4-figures"],
-    queryFn: fetchStage4Figures,
-    staleTime: Infinity,
-  });
 
   const wcSummaryQuery = useQuery({
     queryKey: ["stage4-gallery-wc-summary"],
@@ -245,7 +227,6 @@ export function Stage4GalleryPane() {
     }));
   }, [lineView, wcSummaryQuery.data, ttlSummaryQuery.data, selectedJitter]);
 
-  const figures = figuresQuery.data ?? [];
   const dataLoading = wcSummaryQuery.isLoading || ttlSummaryQuery.isLoading;
   const dataError = (wcSummaryQuery.error ?? ttlSummaryQuery.error) as Error | null;
 
@@ -309,7 +290,7 @@ export function Stage4GalleryPane() {
         <div className="wb-exp-status-left">
           <span className="wb-pill">results/stage4/</span>
           <span>
-            {figures.length} publication figures · Dynamic charts built from Stage 4 summary CSVs
+            Dynamic charts built from Stage 4 summary CSVs
           </span>
         </div>
         <div className="wb-exp-status-right">
@@ -353,118 +334,7 @@ export function Stage4GalleryPane() {
             />
           </div>
         )}
-
-        {/* Responsive 5-Figure Stage 4 Gallery */}
-        <section className="wb-exp-detail-strip" aria-label="Stage 4 figure gallery">
-          <div className="wb-exp-detail-head">
-            <span className="wb-dock-title wb-title-with-icon">
-              <ImageIcon size={12} aria-hidden="true" /> Stage 4 Research Figures (results/stage4/figures/)
-            </span>
-            <span className="mono wb-subtle-meta">
-              Click or press Enter on any figure to inspect full resolution
-            </span>
-          </div>
-
-          {figuresQuery.error ? (
-            <div className="wb-state-banner is-error" role="alert">
-              Failed to load Stage 4 figures: {(figuresQuery.error as Error).message}
-            </div>
-          ) : figuresQuery.isLoading ? (
-            <div className="wb-state-banner" role="status">
-              Loading Stage 4 figure gallery...
-            </div>
-          ) : figures.length === 0 ? (
-            <div className="wb-state-banner" role="status">
-              No Stage 4 figures available.
-            </div>
-          ) : (
-            <div className="wb-stage4-gallery">
-              {figures.map((fig) => (
-                <article key={fig.filename} className="wb-stage4-card">
-                  <div className="wb-stage4-card-head">
-                    <div className="wb-stage4-card-meta">
-                      <h3 className="wb-stage4-card-title">{fig.title}</h3>
-                      <div className="mono wb-subtle-meta">
-                        {fig.filename} · {(fig.size_bytes / 1024).toFixed(1)} KB
-                      </div>
-                    </div>
-                    <div className="wb-row-actions">
-                      <button
-                        type="button"
-                        className="wb-btn"
-                        onClick={() => setZoomedFigure(fig)}
-                        aria-label={`Inspect full resolution figure ${fig.title}`}
-                        title="Inspect full resolution"
-                      >
-                        <ZoomIn size={11} aria-hidden="true" />
-                        <span>Zoom</span>
-                      </button>
-                      <a
-                        className="wb-btn"
-                        href={fig.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        aria-label={`Open ${fig.title} PNG in new tab`}
-                        title="Open PNG in new tab"
-                      >
-                        <ExternalLink size={11} aria-hidden="true" />
-                      </a>
-                    </div>
-                  </div>
-                  <p className="wb-stage4-card-desc">{fig.description}</p>
-                  <button
-                    type="button"
-                    className="wb-stage4-img-wrap"
-                    onClick={() => setZoomedFigure(fig)}
-                    aria-label={`Enlarge ${fig.title}`}
-                  >
-                    <img
-                      src={fig.url}
-                      alt={fig.title}
-                      className="wb-stage4-img"
-                      loading="lazy"
-                    />
-                  </button>
-                </article>
-              ))}
-            </div>
-          )}
-        </section>
       </div>
-
-      {zoomedFigure ? (
-        <div
-          className="wb-lightbox-backdrop"
-          onClick={() => setZoomedFigure(null)}
-          role="dialog"
-          aria-modal="true"
-          aria-label={zoomedFigure.title}
-        >
-          <div className="wb-lightbox-panel" onClick={(e) => e.stopPropagation()}>
-            <div className="wb-stage4-card-head">
-              <div>
-                <h2 className="wb-stage4-card-title">{zoomedFigure.title}</h2>
-                <div className="wb-stage4-card-desc">{zoomedFigure.description}</div>
-              </div>
-              <button
-                type="button"
-                className="wb-btn"
-                onClick={() => setZoomedFigure(null)}
-                aria-label="Close enlarged figure"
-                autoFocus
-              >
-                <X size={12} aria-hidden="true" />
-                <span>Close</span>
-              </button>
-            </div>
-            <img
-              src={zoomedFigure.url}
-              alt={zoomedFigure.title}
-              className="wb-lightbox-img"
-            />
-          </div>
-        </div>
-      ) : null}
     </div>
   );
 }

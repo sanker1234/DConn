@@ -11,6 +11,7 @@ from dconn_api.schemas import (
     EvaluatorEdgeClassification,
     EvaluatorEpochDetail,
     EvaluatorIdentityInvestigationResponse,
+    EvaluatorJourneyEvent,
     EvaluatorNode,
     EvaluatorSimulationResponse,
     EvaluatorTTLCandidateEdge,
@@ -28,6 +29,7 @@ from dconn_api.schemas import (
     ObserverEpochTimeline,
     ObserverIdentityInvestigationResponse,
     ObserverNode,
+    ObserverSimulationConfig,
     ObserverSimulationResponse,
     ObserverTTLCandidateEdge,
     ObserverTTLCandidateObservation,
@@ -162,7 +164,11 @@ def project_observer_snapshot(
             a, b = true_to_slot[su], true_to_slot[sv]
             sanitized_selected_edge = (min(a, b), max(a, b))
 
-    msg_id = f"dconn-live-{snapshot.scenario}-e{snapshot.epoch}"
+    msg_id = (
+        getattr(snapshot, "message_id", "")
+        or getattr(config, "message_id", None)
+        or f"dconn-live-{snapshot.scenario}-e{snapshot.epoch}"
+    )
     obs_txs = [
         ObserverTransmissionEvent(
             event_idx=idx + 1,
@@ -181,9 +187,20 @@ def project_observer_snapshot(
         if restricted
         else "ordinary_list"
     )
+    obs_config = ObserverSimulationConfig(
+        scenario=config.scenario,
+        node_count=config.node_count,
+        seed=config.seed,
+        epoch=config.epoch,
+        ttl=config.ttl,
+        transmission_delay=config.transmission_delay,
+        timing_jitter=config.timing_jitter,
+        extra_edge_probability=config.extra_edge_probability,
+        message_id=msg_id,
+    )
     return ObserverSimulationResponse(
         run_id=run_id,
-        config=config,
+        config=obs_config,
         nodes=obs_nodes,
         announcements=sanitized_anns,
         inferred_edges=sanitized_inferred,
@@ -235,7 +252,11 @@ def project_evaluator_snapshot(
         if pair in (gt_set | inf_set):
             eval_selected_edge = pair
 
-    msg_id = f"dconn-live-{snapshot.scenario}-e{snapshot.epoch}"
+    msg_id = (
+        getattr(snapshot, "message_id", "")
+        or getattr(config, "message_id", None)
+        or f"dconn-live-{snapshot.scenario}-e{snapshot.epoch}"
+    )
     eval_txs = [
         EvaluatorTransmissionEvent(
             event_idx=idx + 1,
@@ -272,9 +293,34 @@ def project_evaluator_snapshot(
         for n in snapshot.nodes
     ]
 
+    eval_journey = [
+        EvaluatorJourneyEvent(
+            seq=int(jev["seq"]),
+            event_type=str(jev["event_type"]),  # type: ignore[arg-type]
+            message_id=str(jev["message_id"]),
+            node=int(jev["node"]),
+            sender=int(jev["sender"]),
+            receiver=(int(jev["receiver"]) if jev.get("receiver") is not None else None),
+            sender_visible=str(jev["sender_visible"]),
+            ttl=int(jev["ttl"]),
+            time=float(jev["time"]),
+            is_destination=bool(jev.get("is_destination", False)),
+        )
+        for jev in getattr(snapshot, "journey_events", [])
+    ]
+
     return EvaluatorSimulationResponse(
         run_id=run_id,
         perspective=perspective,
+        source_id=int(getattr(snapshot, "source_id", 0)),
+        destination_id=getattr(snapshot, "destination_id", None),
+        destination_reached=getattr(snapshot, "destination_reached", None),
+        destination_delivery_time=getattr(snapshot, "destination_delivery_time", None),
+        message_id=msg_id,
+        payload_label=getattr(snapshot, "payload_label", None),
+        first_arrival_parent=dict(getattr(snapshot, "first_arrival_parent", {})),
+        first_arrival_tree_edges=list(getattr(snapshot, "first_arrival_tree_edges", [])),
+        journey_events=eval_journey,
         config=config,
         nodes=eval_nodes,
         ground_truth_edges=[(int(u), int(v)) for u, v in snapshot.ground_truth_edges],

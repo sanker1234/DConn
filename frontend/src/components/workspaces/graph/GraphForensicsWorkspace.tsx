@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import {
@@ -14,10 +14,12 @@ import {
 } from "lucide-react";
 import {
   createComparison,
+  createCustomTopologyComparison,
   createSimulation,
   fetchComparison,
   fetchSimulation,
 } from "../../../api/client";
+import { CustomSimulationSelectorBar } from "../custom/CustomSimulationSelectorBar";
 import { SCENARIO_CODES, useWorkbenchStore } from "../../../store/workbenchStore";
 import type {
   EvaluatorComparisonResponse,
@@ -121,6 +123,14 @@ export function GraphForensicsWorkspace() {
         </span>
       </div>
 
+      <CustomSimulationSelectorBar
+        requirementNote={
+          graphAttackMode === "announcement_only"
+            ? "Directly inspects Observer & Evaluator graph from selected custom run; B0–B3 matrix runs on same custom graph."
+            : "Runs Stage 3 multi-message TTL inference on the exact custom topology."
+        }
+      />
+
       {graphAttackMode === "ttl_causality" ? (
         <TTLForensicsPanel />
       ) : (
@@ -139,6 +149,10 @@ function AnnouncementOnlyForensicsPanel() {
   const selectedEdge = useWorkbenchStore((s) => s.graphSelectedEdge);
   const setSelectedEdge = useWorkbenchStore((s) => s.setGraphSelectedEdge);
   const openScenarioInSimulator = useWorkbenchStore((s) => s.openScenarioInSimulator);
+  const analysisSourceMode = useWorkbenchStore((s) => s.analysisSourceMode);
+  const selectedCustomRunId = useWorkbenchStore((s) => s.selectedCustomAnalysisRunId);
+  const isCustomMode = analysisSourceMode === "custom";
+  const lastSyncedCustomRunRef = useRef<string | null>(null);
 
   const [draft, setDraft] = useState<SimulationConfig>(storedCfg);
   const [edgeFilter, setEdgeFilter] = useState<EdgeFilterKind>("all");
@@ -168,14 +182,15 @@ function AnnouncementOnlyForensicsPanel() {
   const errors = useMemo(() => validateSimulationConfig(draft), [draft]);
   const isObserver = perspective === "observer";
 
-  // 1. Run primary scenario graph simulation
+  // 1. Run primary scenario graph simulation (or reuse selected Custom Topology simulation run directly)
   const createSimQuery = useQuery({
     queryKey: ["graph-forensics-sim-create", storedCfg],
     queryFn: () => createSimulation(storedCfg),
+    enabled: !isCustomMode,
     staleTime: Infinity,
   });
 
-  const runId = createSimQuery.data?.run_id;
+  const runId = isCustomMode ? selectedCustomRunId : createSimQuery.data?.run_id;
 
   const simDataQuery = useQuery({
     queryKey: ["graph-forensics-sim-view", runId, perspective],
@@ -184,7 +199,19 @@ function AnnouncementOnlyForensicsPanel() {
     staleTime: Infinity,
   });
 
-  // 2. Run B0-B3 comparison under exact same node_count/seed/epoch/ttl (strictly perspective-scoped)
+  useEffect(() => {
+    if (!isCustomMode) {
+      lastSyncedCustomRunRef.current = null;
+      return;
+    }
+    const sim = simDataQuery.data;
+    if (!sim || lastSyncedCustomRunRef.current === sim.run_id) return;
+    lastSyncedCustomRunRef.current = sim.run_id;
+    setDraft(sim.config);
+    setStoredCfg(sim.config);
+  }, [isCustomMode, simDataQuery.data, setStoredCfg]);
+
+  // 2. Run B0-B3 comparison under exact same topology (strictly perspective-scoped)
   const cmpConfig = useMemo(
     () => ({
       node_count: storedCfg.node_count,
@@ -198,8 +225,21 @@ function AnnouncementOnlyForensicsPanel() {
   );
 
   const createCmpQuery = useQuery({
-    queryKey: ["graph-forensics-cmp-create", cmpConfig],
-    queryFn: () => createComparison(cmpConfig),
+    queryKey: isCustomMode
+      ? ["graph-forensics-custom-cmp-create", selectedCustomRunId, cmpConfig]
+      : ["graph-forensics-cmp-create", cmpConfig],
+    queryFn: () =>
+      isCustomMode
+        ? createCustomTopologyComparison({
+            custom_run_id: selectedCustomRunId as string,
+            seed: cmpConfig.seed,
+            epoch: cmpConfig.epoch,
+            ttl: cmpConfig.ttl,
+            transmission_delay: cmpConfig.transmission_delay,
+            timing_jitter: cmpConfig.timing_jitter,
+          })
+        : createComparison(cmpConfig),
+    enabled: !isCustomMode || Boolean(selectedCustomRunId),
     staleTime: Infinity,
   });
 
@@ -375,6 +415,8 @@ function AnnouncementOnlyForensicsPanel() {
             <select
               className="wb-select"
               value={draft.scenario}
+              disabled={isCustomMode}
+              title={isCustomMode ? "Scenario comes from selected Custom Topology run; B0–B3 table compares all four scenarios" : undefined}
               onChange={(e) => setDraft({ ...draft, scenario: e.target.value as ScenarioCode })}
             >
               {SCENARIO_CODES.map((sc) => (
@@ -393,7 +435,8 @@ function AnnouncementOnlyForensicsPanel() {
               style={{ width: 60 }}
               min={2}
               max={500}
-              value={draft.node_count}
+              disabled={isCustomMode}
+              value={isCustomMode && simDataQuery.data ? simDataQuery.data.config.node_count : draft.node_count}
               onChange={(e) => setDraft({ ...draft, node_count: Number(e.target.value) })}
             />
           </label>
@@ -443,6 +486,7 @@ function AnnouncementOnlyForensicsPanel() {
               min={0}
               max={1}
               step={0.05}
+              disabled={isCustomMode}
               value={draft.extra_edge_probability}
               onChange={(e) =>
                 setDraft({ ...draft, extra_edge_probability: Number(e.target.value) })
@@ -453,22 +497,24 @@ function AnnouncementOnlyForensicsPanel() {
           <button
             type="button"
             className="wb-btn is-primary"
-            disabled={errors.length > 0 || isLoading}
+            disabled={errors.length > 0 || isLoading || (isCustomMode && !selectedCustomRunId)}
             onClick={applyConfig}
           >
             <Play size={11} />
-            <span>{isLoading ? "Analyzing..." : "Analyze Graph"}</span>
+            <span>{isLoading ? "Analyzing..." : isCustomMode ? "Refresh B0–B3" : "Analyze Graph"}</span>
           </button>
 
-          <button
-            type="button"
-            className="wb-btn"
-            onClick={() => openScenarioInSimulator(storedCfg)}
-            title="Open this topology and epoch in the 2.5D/3D Mesh Simulator"
-          >
-            <Network size={11} />
-            <span>Open in Simulator</span>
-          </button>
+          {!isCustomMode ? (
+            <button
+              type="button"
+              className="wb-btn"
+              onClick={() => openScenarioInSimulator(storedCfg)}
+              title="Open this topology and epoch in the 2.5D/3D Mesh Simulator"
+            >
+              <Network size={11} />
+              <span>Open in Simulator</span>
+            </button>
+          ) : null}
 
           <div className="wb-exp-status-right">
             {isObserver ? (
@@ -778,7 +824,7 @@ function AnnouncementOnlyForensicsPanel() {
                         height="28"
                         patternUnits="userSpaceOnUse"
                       >
-                        <circle cx="1" cy="1" r="0.85" fill="#CBD5E1" opacity="0.65" />
+                        <circle cx="1" cy="1" r="0.85" fill="#CBD4DF" opacity="0.7" />
                       </pattern>
                     </defs>
                     <rect width={SVG_W} height={SVG_H} fill="url(#dconnForensicGrid)" />
@@ -817,7 +863,7 @@ function AnnouncementOnlyForensicsPanel() {
                         const stroke = isSelected
                           ? "#B45309"
                           : isHovered
-                            ? "#172033"
+                            ? "#151B26"
                             : baseStroke;
 
                         const dashArray =
@@ -893,15 +939,15 @@ function AnnouncementOnlyForensicsPanel() {
                           : `deg:${(n.rawEvaluator as EvaluatorNode | undefined)?.degree ?? 0} tx:${n.txCount}`;
 
                         const cardFill = isSelNode
-                          ? "#FFF8EC"
+                          ? "#FEF3C7"
                           : isHoveredNode || isEdgeEndpoint
-                            ? "#F0F6FF"
+                            ? "#EBF5F4"
                             : "#FFFFFF";
                         const cardStroke =
                           isSelNode || isEdgeEndpoint
                             ? "#B45309"
                             : isHoveredNode
-                              ? "#356AE6"
+                              ? "#0F766E"
                               : n.key === 0 && !isObserver
                                 ? "#168B83"
                                 : "#CBD5E1";
@@ -924,7 +970,7 @@ function AnnouncementOnlyForensicsPanel() {
                               y={cy - boxH / 2}
                               width={boxW}
                               height={boxH}
-                              rx={4}
+                              rx={2}
                               fill={cardFill}
                               stroke={cardStroke}
                               strokeWidth={isSelNode || isEdgeEndpoint || isHoveredNode ? 1.9 : 1.2}
@@ -933,8 +979,8 @@ function AnnouncementOnlyForensicsPanel() {
                               x={cx}
                               y={cy - 1.5}
                               textAnchor="middle"
-                              fill="#172033"
-                              fontSize="9.5"
+                              fill="#151B26"
+                              fontSize="10"
                               fontWeight={600}
                               fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
                             >
@@ -945,7 +991,7 @@ function AnnouncementOnlyForensicsPanel() {
                               y={cy + 9.5}
                               textAnchor="middle"
                               fill="#64748B"
-                              fontSize="8"
+                              fontSize="8.5"
                               fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
                             >
                               {subText}

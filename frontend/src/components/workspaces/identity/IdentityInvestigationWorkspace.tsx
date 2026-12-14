@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import {
@@ -12,6 +12,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import {
+  createCustomTopologyInvestigation,
   createIdentityInvestigation,
   fetchIdentityInvestigation,
 } from "../../../api/client";
@@ -24,7 +25,9 @@ import type {
   IdentitySignatureEvidence,
   ObserverIdentityInvestigationResponse,
   ScenarioCode,
+  ScopedCustomSimulationSummary,
 } from "../../../types/api";
+import { CustomSimulationSelectorBar } from "../custom/CustomSimulationSelectorBar";
 import { SCENARIO_LABELS } from "../../../types/api";
 import { downloadCsv, downloadJson } from "../../../utils/export";
 import {
@@ -82,6 +85,10 @@ export function IdentityInvestigationWorkspace() {
   const searchQuery = useWorkbenchStore((s) => s.identitySearch);
   const setSearchQuery = useWorkbenchStore((s) => s.setIdentitySearch);
   const openScenarioInSimulator = useWorkbenchStore((s) => s.openScenarioInSimulator);
+  const analysisSourceMode = useWorkbenchStore((s) => s.analysisSourceMode);
+  const selectedCustomRunId = useWorkbenchStore((s) => s.selectedCustomAnalysisRunId);
+  const isCustomMode = analysisSourceMode === "custom";
+  const lastSyncedRunRef = useRef<string | null>(null);
 
   const [draft, setDraft] = useState<IdentityInvestigationConfig>(storedCfg);
   const [epochsRaw, setEpochsRaw] = useState<string>(storedCfg.epochs.join(", "));
@@ -108,9 +115,53 @@ export function IdentityInvestigationWorkspace() {
     return validateInvestigationConfig({ ...draft, epochs: parsedEpochs });
   }, [draft, parsedEpochs]);
 
+  const handleSelectCustomRunMeta = useCallback(
+    (run: ScopedCustomSimulationSummary | null) => {
+      if (!run) {
+        lastSyncedRunRef.current = null;
+        return;
+      }
+      if (lastSyncedRunRef.current === run.run_id) return;
+      lastSyncedRunRef.current = run.run_id;
+      const baseEpochs = [0, 1, 2, 3, 4];
+      const epochs = baseEpochs.includes(run.epoch)
+        ? baseEpochs
+        : [...baseEpochs, run.epoch].sort((a, b) => a - b);
+      const nextCfg: IdentityInvestigationConfig = {
+        ...storedCfg,
+        scenario: run.scenario,
+        node_count: run.node_count,
+        seed: run.seed,
+        epochs,
+        ttl: run.ttl,
+        transmission_delay: run.transmission_delay,
+        timing_jitter: run.timing_jitter,
+      };
+      setDraft(nextCfg);
+      setEpochsRaw(epochs.join(", "));
+      setStoredCfg(nextCfg);
+    },
+    [setStoredCfg, storedCfg],
+  );
+
   const createInvQuery = useQuery({
-    queryKey: ["identity-inv-create", storedCfg],
-    queryFn: () => createIdentityInvestigation(storedCfg),
+    queryKey: isCustomMode
+      ? ["identity-custom-inv-create", selectedCustomRunId, storedCfg]
+      : ["identity-inv-create", storedCfg],
+    queryFn: () =>
+      isCustomMode
+        ? createCustomTopologyInvestigation({
+            custom_run_id: selectedCustomRunId as string,
+            scenario: storedCfg.scenario,
+            seed: storedCfg.seed,
+            epochs: storedCfg.epochs,
+            ttl: storedCfg.ttl,
+            transmission_delay: storedCfg.transmission_delay,
+            timing_jitter: storedCfg.timing_jitter,
+            timing_tolerance: storedCfg.timing_tolerance,
+          })
+        : createIdentityInvestigation(storedCfg),
+    enabled: !isCustomMode || Boolean(selectedCustomRunId),
     staleTime: Infinity,
   });
 
@@ -152,9 +203,23 @@ export function IdentityInvestigationWorkspace() {
     [storedCfg, partnerScenario],
   );
   const partnerCreateQuery = useQuery({
-    queryKey: ["identity-inv-create", partnerCfg],
-    queryFn: () => createIdentityInvestigation(partnerCfg),
-    enabled: lowerTab === "comparison" && Boolean(data),
+    queryKey: isCustomMode
+      ? ["identity-custom-inv-create", selectedCustomRunId, partnerCfg]
+      : ["identity-inv-create", partnerCfg],
+    queryFn: () =>
+      isCustomMode
+        ? createCustomTopologyInvestigation({
+            custom_run_id: selectedCustomRunId as string,
+            scenario: partnerCfg.scenario,
+            seed: partnerCfg.seed,
+            epochs: partnerCfg.epochs,
+            ttl: partnerCfg.ttl,
+            transmission_delay: partnerCfg.transmission_delay,
+            timing_jitter: partnerCfg.timing_jitter,
+            timing_tolerance: partnerCfg.timing_tolerance,
+          })
+        : createIdentityInvestigation(partnerCfg),
+    enabled: lowerTab === "comparison" && Boolean(data) && (!isCustomMode || Boolean(selectedCustomRunId)),
     staleTime: Infinity,
   });
   const partnerInvId = partnerCreateQuery.data?.investigation_id;
@@ -455,6 +520,11 @@ export function IdentityInvestigationWorkspace() {
 
   return (
     <div className="wb-workspace-fill wb-identity-workspace">
+      <CustomSimulationSelectorBar
+        requirementNote="Cross-epoch identity correlation requires ≥ 2 distinct epochs run on the exact custom topology."
+        onSelectRunMeta={handleSelectCustomRunMeta}
+      />
+
       {/* Identity Lab Configuration Strip */}
       <div className="wb-exp-param-strip">
         <div className="wb-ttl-config-row">
@@ -483,6 +553,7 @@ export function IdentityInvestigationWorkspace() {
                 style={{ width: 54 }}
                 min={2}
                 max={500}
+                disabled={isCustomMode}
                 value={draft.node_count}
                 onChange={(e) => setDraft({ ...draft, node_count: Number(e.target.value) })}
               />
@@ -526,25 +597,27 @@ export function IdentityInvestigationWorkspace() {
               />
             </label>
 
-            <button
-              type="button"
-              className="wb-btn"
-              onClick={() =>
-                openScenarioInSimulator({
-                  scenario: storedCfg.scenario,
-                  node_count: storedCfg.node_count,
-                  seed: storedCfg.seed,
-                  epoch: selectedEpoch,
-                  ttl: storedCfg.ttl,
-                  transmission_delay: storedCfg.transmission_delay,
-                  timing_jitter: storedCfg.timing_jitter,
-                })
-              }
-              title="Inspect this selected epoch in the interactive Mesh Simulator"
-            >
-              <Network size={11} />
-              <span>Sim Ep {selectedEpoch}</span>
-            </button>
+            {!isCustomMode ? (
+              <button
+                type="button"
+                className="wb-btn"
+                onClick={() =>
+                  openScenarioInSimulator({
+                    scenario: storedCfg.scenario,
+                    node_count: storedCfg.node_count,
+                    seed: storedCfg.seed,
+                    epoch: selectedEpoch,
+                    ttl: storedCfg.ttl,
+                    transmission_delay: storedCfg.transmission_delay,
+                    timing_jitter: storedCfg.timing_jitter,
+                  })
+                }
+                title="Inspect this selected epoch in the interactive Mesh Simulator"
+              >
+                <Network size={11} />
+                <span>Sim Ep {selectedEpoch}</span>
+              </button>
+            ) : null}
           </div>
 
           <div className="wb-ttl-config-group">

@@ -21,12 +21,16 @@ from dconn_api.services.data_loader import (
 )
 from dconn_api.services.simulation_service import (
     LiveGraphSnapshot,
+    evaluate_timing_tolerance_sweep_runs,
     run_custom_correlation_study,
     run_timing_tolerance_sweep,
 )
 
 logger = logging.getLogger("dconn_api.store")
+import networkx as nx
+
 from dconn.experiments import (
+    MultiEpochRun,
     SCENARIOS,
     evaluate_multi_epoch_correlations,
     run_experiment_suite,
@@ -51,6 +55,11 @@ from dconn_api.schemas import (
     ComparisonCreateRequest,
     CustomStudyCreateRequest,
     CustomStudyJobResponse,
+    CustomTopologyComparisonRequest,
+    CustomTopologyInvestigationRequest,
+    CustomTopologySimulationRequest,
+    CustomTopologyTTLInferenceRequest,
+    CustomTopologyTimingSweepRequest,
     IdentityInvestigationCreateRequest,
     SimulationCreateRequest,
     TTLInferenceCreateRequest,
@@ -76,6 +85,10 @@ def _snapshot_exact(
     seed: int,
     epoch: int,
     ttl: int,
+    source_id: int = 0,
+    destination_id: int | None = None,
+    message_id: str = "",
+    payload_label: str | None = None,
 ) -> LiveGraphSnapshot:
     """Convert dconn PrivacySimulationResult to LiveGraphSnapshot preserving exact float64 timestamps."""
     graph_metrics = calculate_graph_reconstruction_metrics(
@@ -154,6 +167,41 @@ def _snapshot_exact(
             }
         )
 
+    resolved_msg_id = message_id or str(getattr(result.flood_result, "message_id", "") or f"dconn-live-{scenario}-e{epoch}")
+    dest_reached: bool | None = None
+    dest_deliv_time: float | None = None
+    if destination_id is not None:
+        dest_reached = int(destination_id) in result.flood_result.delivered_nodes
+        raw_dt = result.flood_result.delivery_times.get(int(destination_id))
+        dest_deliv_time = float(raw_dt) if raw_dt is not None else None
+
+    first_parent = {
+        int(k): int(v)
+        for k, v in getattr(result.flood_result, "first_arrival_parent", {}).items()
+    }
+    first_tree_edges = sorted(
+        (min(int(u), int(v)), max(int(u), int(v)))
+        for u, v in getattr(result.flood_result, "first_arrival_tree_edges", set())
+    )
+    journey_events_out: list[dict[str, object]] = []
+    for jev in getattr(result.flood_result, "journey_events", []):
+        sender_node = int(jev["sender"])
+        recv_val = jev.get("receiver")
+        journey_events_out.append(
+            {
+                "seq": int(jev["seq"]),
+                "event_type": str(jev["event_type"]),
+                "message_id": str(jev["message_id"]),
+                "node": int(jev["node"]),
+                "sender": sender_node,
+                "receiver": (int(recv_val) if recv_val is not None else None),
+                "sender_visible": node_to_visible_id.get(sender_node, str(sender_node)),
+                "ttl": int(jev["ttl"]),
+                "time": float(jev["time"]),
+                "is_destination": bool(jev.get("is_destination", False)),
+            }
+        )
+
     return LiveGraphSnapshot(
         scenario=scenario,
         node_count=node_count,
@@ -170,7 +218,37 @@ def _snapshot_exact(
         latency_stats=latency_stats,
         overhead=overhead,
         duplicate_drops=int(result.flood_result.duplicate_drops),
+        source_id=int(source_id),
+        destination_id=(int(destination_id) if destination_id is not None else None),
+        destination_reached=dest_reached,
+        destination_delivery_time=dest_deliv_time,
+        message_id=resolved_msg_id,
+        payload_label=payload_label,
+        first_arrival_parent=first_parent,
+        first_arrival_tree_edges=first_tree_edges,
+        journey_events=journey_events_out,
     )
+
+
+@dataclass
+class StoredCustomSimulationMeta:
+    run_id: str
+    created_at: str
+    topology_name: str
+    node_count: int
+    edge_count: int
+    scenario: str
+    source_node_id: int
+    seed: int
+    epoch: int
+    ttl: int
+    transmission_delay: float
+    timing_jitter: float
+    nodes: list[dict[str, Any]]
+    edges: list[dict[str, int]]
+    destination_node_id: int | None = None
+    message_id: str = ""
+    payload_label: str | None = None
 
 
 @dataclass
@@ -251,6 +329,7 @@ class ResearchWorkbenchStore:
     def __init__(self, max_entries: int = 128, max_jobs: int = 128) -> None:
         self._lock = Lock()
         self._simulations: BoundedLRU = BoundedLRU(maxsize=max_entries)
+        self._custom_run_meta: BoundedLRU = BoundedLRU(maxsize=max_entries)
         self._comparisons: BoundedLRU = BoundedLRU(maxsize=max_entries)
         self._investigations: BoundedLRU = BoundedLRU(maxsize=max_entries)
         self._sweeps: BoundedLRU = BoundedLRU(maxsize=max_entries)
@@ -272,11 +351,13 @@ class ResearchWorkbenchStore:
             extra_edge_probability=req.extra_edge_probability,
             seed=req.seed,
         )
+        msg_id = req.message_id or f"dconn-live-{req.scenario}-e{req.epoch}"
         node_secrets = generate_simulation_secrets(graph, seed=req.seed)
         result = simulate_privacy_scenario(
             graph=graph,
-            source=0,
-            message_id=f"dconn-live-{req.scenario}-e{req.epoch}",
+            source=req.source_node_id,
+            destination=req.destination_node_id,
+            message_id=msg_id,
             ttl=req.ttl,
             epoch=req.epoch,
             node_secrets=node_secrets,
@@ -294,6 +375,10 @@ class ResearchWorkbenchStore:
             seed=req.seed,
             epoch=req.epoch,
             ttl=req.ttl,
+            source_id=req.source_node_id,
+            destination_id=req.destination_node_id,
+            message_id=msg_id,
+            payload_label=req.payload_label,
         )
         rec = StoredSimulation(
             run_id=run_id,
@@ -305,6 +390,150 @@ class ResearchWorkbenchStore:
         with self._lock:
             self._simulations.put(run_id, rec)
         return rec, False
+
+    @staticmethod
+    def _build_nx_graph(
+        nodes: list[dict[str, Any]],
+        edges: list[dict[str, int]],
+    ) -> nx.Graph:
+        graph = nx.Graph()
+        for node in sorted(nodes, key=lambda n: int(n["id"])):
+            graph.add_node(
+                int(node["id"]),
+                x=float(node["x"]),
+                y=float(node["y"]),
+                label=str(node["label"]),
+            )
+        for edge in edges:
+            graph.add_edge(int(edge["u"]), int(edge["v"]))
+        return graph
+
+    def _resolve_custom_graph(
+        self,
+        *,
+        custom_run_id: str | None,
+        nodes: list[Any] | None,
+        edges: list[Any] | None,
+        source_node_id: int | None,
+    ) -> tuple[nx.Graph, int, list[dict[str, Any]], list[dict[str, int]]]:
+        if custom_run_id is not None:
+            with self._lock:
+                meta: StoredCustomSimulationMeta | None = self._custom_run_meta.fetch(custom_run_id)
+            if meta is None:
+                raise KeyError(f"Custom simulation run '{custom_run_id}' not found")
+            resolved_nodes = list(meta.nodes)
+            resolved_edges = list(meta.edges)
+            resolved_source = int(source_node_id) if source_node_id is not None else int(meta.source_node_id)
+        else:
+            resolved_nodes = [n.model_dump() for n in (nodes or [])]
+            resolved_edges = [e.model_dump() for e in (edges or [])]
+            resolved_source = (
+                int(source_node_id)
+                if source_node_id is not None
+                else int(resolved_nodes[0]["id"])
+            )
+        graph = self._build_nx_graph(resolved_nodes, resolved_edges)
+        if resolved_source not in graph:
+            raise ValueError(f"Source node {resolved_source} does not exist in custom topology")
+        return graph, resolved_source, resolved_nodes, resolved_edges
+
+    def create_custom_topology_simulation(
+        self, req: CustomTopologySimulationRequest
+    ) -> tuple[StoredSimulation, bool]:
+        """Execute a privacy simulation on an explicit user-supplied custom graph."""
+        run_id = _config_hash("csim", req.model_dump())
+        msg_id = req.message_id or f"dconn-live-{req.scenario}-e{req.epoch}"
+        meta = StoredCustomSimulationMeta(
+            run_id=run_id,
+            created_at=_utc_iso(),
+            topology_name=(req.topology_name or "").strip() or "Custom Topology",
+            node_count=len(req.nodes),
+            edge_count=len(req.edges),
+            scenario=req.scenario,
+            source_node_id=int(req.source_node_id),
+            destination_node_id=(
+                int(req.destination_node_id) if req.destination_node_id is not None else None
+            ),
+            message_id=msg_id,
+            payload_label=req.payload_label,
+            seed=req.seed,
+            epoch=req.epoch,
+            ttl=req.ttl,
+            transmission_delay=req.transmission_delay,
+            timing_jitter=req.timing_jitter,
+            nodes=[n.model_dump() for n in req.nodes],
+            edges=[e.model_dump() for e in req.edges],
+        )
+        with self._lock:
+            existing = self._simulations.fetch(run_id)
+            if existing is not None:
+                if self._custom_run_meta.fetch(run_id) is None:
+                    self._custom_run_meta.put(run_id, meta)
+                return existing, True
+
+        graph = self._build_nx_graph(meta.nodes, meta.edges)
+        settings = SCENARIOS[req.scenario]
+        node_secrets = generate_simulation_secrets(graph, seed=req.seed)
+        result = simulate_privacy_scenario(
+            graph=graph,
+            source=int(req.source_node_id),
+            destination=(
+                int(req.destination_node_id) if req.destination_node_id is not None else None
+            ),
+            message_id=msg_id,
+            ttl=req.ttl,
+            epoch=req.epoch,
+            node_secrets=node_secrets,
+            dynamic_identity_enabled=bool(settings["dynamic_identity_enabled"]),
+            restricted_disclosure_enabled=bool(settings["restricted_disclosure_enabled"]),
+            transmission_delay=req.transmission_delay,
+            timing_jitter=req.timing_jitter,
+            timing_seed=1000 + req.seed + req.epoch,
+        )
+        snap = _snapshot_exact(
+            graph=graph,
+            result=result,
+            scenario=req.scenario,
+            node_count=len(req.nodes),
+            seed=req.seed,
+            epoch=req.epoch,
+            ttl=req.ttl,
+            source_id=int(req.source_node_id),
+            destination_id=req.destination_node_id,
+            message_id=msg_id,
+            payload_label=req.payload_label,
+        )
+        # Custom topologies support sparse/non-contiguous node IDs (stored on snap/meta and exposed on
+        # EvaluatorSimulationResponse), whereas SimulationCreateRequest validates contiguous Mesh IDs.
+        compat_config = SimulationCreateRequest(
+            scenario=req.scenario,
+            node_count=len(req.nodes),
+            seed=req.seed,
+            epoch=req.epoch,
+            ttl=req.ttl,
+            transmission_delay=req.transmission_delay,
+            timing_jitter=req.timing_jitter,
+            extra_edge_probability=0.0,
+            source_node_id=0,
+            destination_node_id=None,
+            message_id=msg_id,
+            payload_label=req.payload_label,
+        )
+        rec = StoredSimulation(
+            run_id=run_id,
+            created_at=meta.created_at,
+            config=compat_config,
+            snapshot=snap,
+            announcements=[dict(a) for a in result.announcements],
+        )
+        with self._lock:
+            self._simulations.put(run_id, rec)
+            self._custom_run_meta.put(run_id, meta)
+        return rec, False
+
+    def list_custom_topology_simulations(self) -> list[StoredCustomSimulationMeta]:
+        with self._lock:
+            return list(reversed(self._custom_run_meta.values()))
 
     def get_simulation(self, run_id: str) -> StoredSimulation | None:
         with self._lock:
@@ -393,6 +622,100 @@ class ResearchWorkbenchStore:
             self._comparisons.put(comp_id, rec)
         return rec, False
 
+    def create_custom_topology_comparison(
+        self,
+        req: CustomTopologyComparisonRequest,
+    ) -> tuple[StoredComparison, bool]:
+        graph, source_id, resolved_nodes, resolved_edges = self._resolve_custom_graph(
+            custom_run_id=req.custom_run_id,
+            nodes=req.nodes,
+            edges=req.edges,
+            source_node_id=req.source_node_id,
+        )
+        node_count = graph.number_of_nodes()
+        comp_id = _config_hash(
+            "ccmp",
+            {
+                "nodes": resolved_nodes,
+                "edges": resolved_edges,
+                "source_node_id": source_id,
+                "seed": req.seed,
+                "epoch": req.epoch,
+                "ttl": req.ttl,
+                "transmission_delay": req.transmission_delay,
+                "timing_jitter": req.timing_jitter,
+            },
+        )
+        with self._lock:
+            existing = self._comparisons.fetch(comp_id)
+            if existing is not None:
+                return existing, True
+
+        node_secrets = generate_simulation_secrets(graph, seed=req.seed)
+        summary_rows: list[dict[str, Any]] = []
+        snapshots: dict[str, LiveGraphSnapshot] = {}
+
+        for sc_name, settings in SCENARIOS.items():
+            sim_res = simulate_privacy_scenario(
+                graph=graph,
+                source=source_id,
+                message_id=f"dconn-live-{sc_name}-e{req.epoch}",
+                ttl=req.ttl,
+                epoch=req.epoch,
+                node_secrets=node_secrets,
+                dynamic_identity_enabled=bool(settings["dynamic_identity_enabled"]),
+                restricted_disclosure_enabled=bool(settings["restricted_disclosure_enabled"]),
+                transmission_delay=req.transmission_delay,
+                timing_jitter=req.timing_jitter,
+                timing_seed=1000 + req.seed + req.epoch,
+            )
+            snap = _snapshot_exact(
+                graph=graph,
+                result=sim_res,
+                scenario=sc_name,
+                node_count=node_count,
+                seed=req.seed,
+                epoch=req.epoch,
+                ttl=req.ttl,
+                source_id=source_id,
+            )
+            snapshots[sc_name] = snap
+            summary_rows.append(
+                {
+                    "scenario": sc_name,
+                    "dynamic_id": bool(settings["dynamic_identity_enabled"]),
+                    "restricted_disclosure": bool(settings["restricted_disclosure_enabled"]),
+                    "delivery_ratio": snap.delivery_ratio,
+                    "mean_latency": snap.latency_stats["mean_latency"],
+                    "p95_latency": snap.latency_stats["p95_latency"],
+                    "transmissions": snap.overhead["transmissions"],
+                    "duplicate_drops": snap.duplicate_drops,
+                    "ground_truth_edges": len(snap.ground_truth_edges),
+                    "inferred_edges": len(snap.inferred_edges),
+                    "graph_f1": snap.metrics["f1_score"],
+                    "graph_jaccard": snap.metrics["jaccard"],
+                }
+            )
+
+        compat_config = ComparisonCreateRequest(
+            node_count=node_count,
+            seed=req.seed,
+            epoch=req.epoch,
+            ttl=req.ttl,
+            transmission_delay=req.transmission_delay,
+            timing_jitter=req.timing_jitter,
+        )
+        rec = StoredComparison(
+            comparison_id=comp_id,
+            created_at=_utc_iso(),
+            config=compat_config,
+            summary_rows=summary_rows,
+            snapshots=snapshots,
+        )
+        with self._lock:
+            self._comparisons.put(comp_id, rec)
+        return rec, False
+
     def get_comparison(self, comparison_id: str) -> StoredComparison | None:
         with self._lock:
             return self._comparisons.fetch(comparison_id)
@@ -436,6 +759,167 @@ class ResearchWorkbenchStore:
         with self._lock:
             return self._investigations.fetch(investigation_id)
 
+    def create_custom_topology_investigation(
+        self,
+        req: CustomTopologyInvestigationRequest,
+    ) -> tuple[StoredInvestigation, bool]:
+        graph, source_id, resolved_nodes, resolved_edges = self._resolve_custom_graph(
+            custom_run_id=req.custom_run_id,
+            nodes=req.nodes,
+            edges=req.edges,
+            source_node_id=req.source_node_id,
+        )
+        node_count = graph.number_of_nodes()
+        inv_id = _config_hash(
+            "cinv",
+            {
+                "nodes": resolved_nodes,
+                "edges": resolved_edges,
+                "source_node_id": source_id,
+                "scenario": req.scenario,
+                "seed": req.seed,
+                "epochs": req.epochs,
+                "ttl": req.ttl,
+                "transmission_delay": req.transmission_delay,
+                "timing_jitter": req.timing_jitter,
+                "timing_tolerance": req.timing_tolerance,
+            },
+        )
+        with self._lock:
+            existing = self._investigations.fetch(inv_id)
+            if existing is not None:
+                return existing, True
+
+        settings = SCENARIOS[req.scenario]
+        node_secrets = generate_simulation_secrets(graph, seed=req.seed)
+        epoch_results = []
+        for epoch in req.epochs:
+            res = simulate_privacy_scenario(
+                graph=graph,
+                source=source_id,
+                message_id=f"dconn-message-epoch-{epoch}",
+                ttl=req.ttl,
+                epoch=epoch,
+                node_secrets=node_secrets,
+                dynamic_identity_enabled=bool(settings["dynamic_identity_enabled"]),
+                restricted_disclosure_enabled=bool(settings["restricted_disclosure_enabled"]),
+                transmission_delay=req.transmission_delay,
+                timing_jitter=req.timing_jitter,
+                timing_seed=1000 + req.seed + epoch,
+            )
+            epoch_results.append((epoch, res))
+
+        multi_run = MultiEpochRun(
+            scenario=req.scenario,
+            node_count=node_count,
+            seed=req.seed,
+            epoch_results=epoch_results,
+        )
+        corr_results = evaluate_multi_epoch_correlations(
+            multi_run,
+            approximate_timing_tolerance=req.timing_tolerance,
+        )
+        compat_config = IdentityInvestigationCreateRequest(
+            scenario=req.scenario,
+            node_count=node_count,
+            seed=req.seed,
+            epochs=list(req.epochs),
+            ttl=req.ttl,
+            transmission_delay=req.transmission_delay,
+            timing_jitter=req.timing_jitter,
+            timing_tolerance=req.timing_tolerance,
+        )
+        rec = StoredInvestigation(
+            investigation_id=inv_id,
+            created_at=_utc_iso(),
+            config=compat_config,
+            multi_run=multi_run,
+            corr_results=corr_results,
+        )
+        with self._lock:
+            self._investigations.put(inv_id, rec)
+        return rec, False
+
+    def create_custom_topology_timing_sweep(
+        self,
+        req: CustomTopologyTimingSweepRequest,
+    ) -> tuple[StoredSweep, bool]:
+        graph, source_id, resolved_nodes, resolved_edges = self._resolve_custom_graph(
+            custom_run_id=req.custom_run_id,
+            nodes=req.nodes,
+            edges=req.edges,
+            source_node_id=req.source_node_id,
+        )
+        node_count = graph.number_of_nodes()
+        sweep_id = _config_hash(
+            "cswp",
+            {
+                "nodes": resolved_nodes,
+                "edges": resolved_edges,
+                "source_node_id": source_id,
+                "seed": req.seed,
+                "timing_jitter": req.timing_jitter,
+                "tolerances": req.tolerances,
+                "epochs": req.epochs,
+                "ttl": req.ttl,
+                "transmission_delay": req.transmission_delay,
+            },
+        )
+        with self._lock:
+            existing = self._sweeps.fetch(sweep_id)
+            if existing is not None:
+                return existing, True
+
+        node_secrets = generate_simulation_secrets(graph, seed=req.seed)
+        suite: list[MultiEpochRun] = []
+        for sc_name in ("B0", "B3"):
+            settings = SCENARIOS[sc_name]
+            epoch_results = []
+            for epoch in req.epochs:
+                res = simulate_privacy_scenario(
+                    graph=graph,
+                    source=source_id,
+                    message_id=f"dconn-message-epoch-{epoch}",
+                    ttl=req.ttl,
+                    epoch=epoch,
+                    node_secrets=node_secrets,
+                    dynamic_identity_enabled=bool(settings["dynamic_identity_enabled"]),
+                    restricted_disclosure_enabled=bool(settings["restricted_disclosure_enabled"]),
+                    transmission_delay=req.transmission_delay,
+                    timing_jitter=req.timing_jitter,
+                    timing_seed=1000 + req.seed + epoch,
+                )
+                epoch_results.append((epoch, res))
+            suite.append(
+                MultiEpochRun(
+                    scenario=sc_name,
+                    node_count=node_count,
+                    seed=req.seed,
+                    epoch_results=epoch_results,
+                )
+            )
+
+        df = evaluate_timing_tolerance_sweep_runs(
+            suite=suite,
+            node_count=node_count,
+            timing_jitter=req.timing_jitter,
+            tolerances=tuple(req.tolerances),
+        )
+        rows = df.to_dict(orient="records") if not df.empty else []
+        compat_config = TimingSweepCreateRequest(
+            node_count=node_count,
+            seed=req.seed,
+            timing_jitter=req.timing_jitter,
+            tolerances=list(req.tolerances),
+            epochs=list(req.epochs),
+            ttl=req.ttl,
+            transmission_delay=req.transmission_delay,
+        )
+        rec = StoredSweep(sweep_id=sweep_id, created_at=_utc_iso(), config=compat_config, rows=rows)
+        with self._lock:
+            self._sweeps.put(sweep_id, rec)
+        return rec, False
+
     def create_sweep(self, req: TimingSweepCreateRequest) -> tuple[StoredSweep, bool]:
         sweep_id = _config_hash("swp", req.model_dump())
         with self._lock:
@@ -462,32 +946,24 @@ class ResearchWorkbenchStore:
         with self._lock:
             return self._sweeps.fetch(sweep_id)
 
-    def create_ttl_inference(
+    def _execute_ttl_inference_on_graph(
         self,
-        req: TTLInferenceCreateRequest,
-    ) -> tuple[StoredTTLInference, bool]:
-        inf_id = _config_hash("ttl", req.model_dump())
-        with self._lock:
-            existing = self._ttl_inferences.fetch(inf_id)
-            if existing is not None:
-                return existing, True
-
-        graph = generate_mesh_topology(
-            node_count=req.node_count,
-            extra_edge_probability=req.extra_edge_probability,
-            seed=req.seed,
-        )
-        node_secrets = generate_simulation_secrets(graph, seed=req.seed)
+        *,
+        inf_id: str,
+        graph: nx.Graph,
+        compat_config: TTLInferenceCreateRequest,
+    ) -> StoredTTLInference:
+        node_secrets = generate_simulation_secrets(graph, seed=compat_config.seed)
         schedule = generate_epoch_workload(
             graph=graph,
-            num_messages=req.num_messages,
-            epoch=req.epoch,
-            ttl=req.ttl,
-            transmission_delay=req.transmission_delay,
-            timing_jitter=req.timing_jitter,
-            injection_jitter=req.timing_jitter,
-            workload_seed=req.workload_seed,
-            timing_seed=req.timing_seed,
+            num_messages=compat_config.num_messages,
+            epoch=compat_config.epoch,
+            ttl=compat_config.ttl,
+            transmission_delay=compat_config.transmission_delay,
+            timing_jitter=compat_config.timing_jitter,
+            injection_jitter=compat_config.timing_jitter,
+            workload_seed=compat_config.workload_seed,
+            timing_seed=compat_config.timing_seed,
             stationary_schedule=True,
         )
 
@@ -496,21 +972,21 @@ class ResearchWorkbenchStore:
             workload_result = simulate_workload_scenario(
                 graph=graph,
                 schedule=schedule,
-                epoch=req.epoch,
+                epoch=compat_config.epoch,
                 node_secrets=node_secrets,
                 dynamic_identity_enabled=bool(settings["dynamic_identity_enabled"]),
                 restricted_disclosure_enabled=bool(settings["restricted_disclosure_enabled"]),
-                transmission_delay=req.transmission_delay,
-                timing_jitter=req.timing_jitter,
-                timing_seed=req.timing_seed + req.epoch,
+                transmission_delay=compat_config.transmission_delay,
+                timing_jitter=compat_config.timing_jitter,
+                timing_seed=compat_config.timing_seed + compat_config.epoch,
             )
             ttl_result = infer_edges_ttl_causality(
                 transmissions=workload_result.observer_events,
-                mode=req.mode,
-                max_parent_candidates=req.max_parent_candidates,
-                transmission_delay=req.transmission_delay,
-                timing_jitter=req.timing_jitter,
-                delay_padding=req.delay_padding,
+                mode=compat_config.mode,
+                max_parent_candidates=compat_config.max_parent_candidates,
+                transmission_delay=compat_config.transmission_delay,
+                timing_jitter=compat_config.timing_jitter,
+                delay_padding=compat_config.delay_padding,
             )
             ann_metrics = calculate_graph_reconstruction_metrics(
                 observer_result=workload_result.observer_result,
@@ -534,13 +1010,84 @@ class ResearchWorkbenchStore:
         rec = StoredTTLInference(
             inference_id=inf_id,
             created_at=_utc_iso(),
-            config=req,
+            config=compat_config,
             graph=graph,
             scenarios=scenarios_out,
         )
         with self._lock:
             self._ttl_inferences.put(inf_id, rec)
-        return rec, False
+        return rec
+
+    def create_ttl_inference(
+        self,
+        req: TTLInferenceCreateRequest,
+    ) -> tuple[StoredTTLInference, bool]:
+        inf_id = _config_hash("ttl", req.model_dump())
+        with self._lock:
+            existing = self._ttl_inferences.fetch(inf_id)
+            if existing is not None:
+                return existing, True
+
+        graph = generate_mesh_topology(
+            node_count=req.node_count,
+            extra_edge_probability=req.extra_edge_probability,
+            seed=req.seed,
+        )
+        return self._execute_ttl_inference_on_graph(inf_id=inf_id, graph=graph, compat_config=req), False
+
+    def create_custom_topology_ttl_inference(
+        self,
+        req: CustomTopologyTTLInferenceRequest,
+    ) -> tuple[StoredTTLInference, bool]:
+        graph, source_id, resolved_nodes, resolved_edges = self._resolve_custom_graph(
+            custom_run_id=req.custom_run_id,
+            nodes=req.nodes,
+            edges=req.edges,
+            source_node_id=req.source_node_id,
+        )
+        node_count = graph.number_of_nodes()
+        inf_id = _config_hash(
+            "cttl",
+            {
+                "nodes": resolved_nodes,
+                "edges": resolved_edges,
+                "source_node_id": source_id,
+                "scenario": req.scenario,
+                "seed": req.seed,
+                "epoch": req.epoch,
+                "num_messages": req.num_messages,
+                "ttl": req.ttl,
+                "transmission_delay": req.transmission_delay,
+                "timing_jitter": req.timing_jitter,
+                "delay_padding": req.delay_padding,
+                "timing_seed": req.timing_seed,
+                "workload_seed": req.workload_seed,
+                "mode": req.mode,
+                "max_parent_candidates": req.max_parent_candidates,
+            },
+        )
+        with self._lock:
+            existing = self._ttl_inferences.fetch(inf_id)
+            if existing is not None:
+                return existing, True
+
+        compat_config = TTLInferenceCreateRequest(
+            scenario=req.scenario,
+            node_count=node_count,
+            seed=req.seed,
+            epoch=req.epoch,
+            num_messages=req.num_messages,
+            ttl=req.ttl,
+            transmission_delay=req.transmission_delay,
+            timing_jitter=req.timing_jitter,
+            delay_padding=req.delay_padding,
+            extra_edge_probability=0.0,
+            timing_seed=req.timing_seed,
+            workload_seed=req.workload_seed,
+            mode=req.mode,
+            max_parent_candidates=req.max_parent_candidates,
+        )
+        return self._execute_ttl_inference_on_graph(inf_id=inf_id, graph=graph, compat_config=compat_config), False
 
     def get_ttl_inference(self, inference_id: str) -> StoredTTLInference | None:
         with self._lock:

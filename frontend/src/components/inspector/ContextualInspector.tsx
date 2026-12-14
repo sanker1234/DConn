@@ -6,6 +6,7 @@ import type {
   ScopedSimulationResponse,
 } from "../../types/api";
 import { useWorkbenchStore } from "../../store/workbenchStore";
+import { extractFirstArrivalPath } from "../../utils/journeyFocus";
 import { formatCompactId } from "../../utils/topologyLayout";
 
 interface ContextualInspectorProps {
@@ -128,7 +129,7 @@ function ObserverSelectionView({ data }: { data: ObserverSimulationResponse }) {
           <div className="wb-kv-sec-head">
             <span className="wb-dock-title">Inferred Links ({adjacentEdges.length})</span>
           </div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 4, padding: "6px 8px" }}>
             {adjacentEdges.map(([eu, ev]) => {
               const otherSlot = eu === node.slot ? ev : eu;
               const other = data.nodes.find((x) => x.slot === otherSlot);
@@ -201,7 +202,7 @@ function EvaluatorSelectionView({ data }: { data: EvaluatorSimulationResponse })
             }
           />
         </div>
-        <div style={{ display: "flex", gap: 6 }}>
+        <div style={{ display: "flex", gap: 6, marginTop: 4 }}>
           <button type="button" className="wb-btn" onClick={() => selectNode(u)}>
             Inspect node-{u}
           </button>
@@ -217,14 +218,23 @@ function EvaluatorSelectionView({ data }: { data: EvaluatorSimulationResponse })
     data.nodes.find((n) => n.id === selectedNodeId) ?? data.nodes[0];
   if (!node) return null;
 
+  const sourceId = data.source_id ?? 0;
+  const destinationId = data.destination_id ?? null;
+  const parentNode = data.first_arrival_parent?.[node.id];
   const role =
-    node.id === 0
-      ? "Flood source"
-      : node.delivered
-      ? node.tx_count > 0
-        ? "Relay (forwards)"
-        : "Delivered leaf"
-      : "Unreached";
+    node.id === sourceId && node.id === destinationId
+      ? "Source + Destination"
+      : node.id === sourceId
+        ? "Flood source"
+        : destinationId !== null && node.id === destinationId
+          ? node.delivered
+            ? "Destination (Reached)"
+            : "Destination (Not Reached)"
+          : node.delivered
+            ? node.tx_count > 0
+              ? "Relay (forwards)"
+              : "Delivered leaf"
+            : "Unreached";
 
   const adjacentEdges = data.edge_classifications.filter(
     (ec) => ec.u === node.id || ec.v === node.id,
@@ -254,6 +264,10 @@ function EvaluatorSelectionView({ data }: { data: EvaluatorSimulationResponse })
         </div>
         <KvRow k="True node ID" v={`node-${node.id}`} />
         <KvRow k="Role" v={role} />
+        <KvRow
+          k="First-arrival parent"
+          v={parentNode !== undefined ? `node-${parentNode}` : node.id === sourceId ? "Origin" : "Unreached"}
+        />
         <KvRow k="Truth degree" v={String(node.degree)} />
         <KvRow
           k="Delivery sim time"
@@ -274,7 +288,7 @@ function EvaluatorSelectionView({ data }: { data: EvaluatorSimulationResponse })
           <div className="wb-kv-sec-head">
             <span className="wb-dock-title">Adjacent Edges ({adjacentEdges.length})</span>
           </div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 4, padding: "6px 8px" }}>
             {adjacentEdges.map((ec) => {
               const other = ec.u === node.id ? ec.v : ec.u;
               return (
@@ -299,6 +313,7 @@ export function ContextualInspector({ data }: ContextualInspectorProps) {
   const inspectorTab = useWorkbenchStore((s) => s.inspectorTab);
   const setInspectorTab = useWorkbenchStore((s) => s.setInspectorTab);
   const isObserver = data.perspective === "observer";
+  const extractedPath = extractFirstArrivalPath(data);
 
   return (
     <aside className="wb-dock" aria-label="Contextual Inspector">
@@ -370,36 +385,97 @@ export function ContextualInspector({ data }: ContextualInspectorProps) {
               <KvRow k="Disclosure" v={data.telemetry.disclosure_mode} />
             </div>
           ) : (
-            <div className="wb-kv-section">
-              <div className="wb-kv-sec-head">
-                <span className="wb-scope-tag is-eval">Evaluator Metrics</span>
+            <>
+              <div className="wb-kv-section">
+                <div className="wb-kv-sec-head">
+                  <span className="wb-scope-tag is-eval">Message Journey Summary</span>
+                </div>
+                <KvRow k="Message ID" v={data.message_id ?? "N/A"} />
+                <KvRow k="Payload label" v={data.payload_label ?? "None"} />
+                <KvRow k="Source node" v={`node-${data.source_id ?? 0}`} />
+                <KvRow
+                  k="Intended destination"
+                  v={
+                    data.destination_id !== null && data.destination_id !== undefined
+                      ? `node-${data.destination_id}`
+                      : "Broadcast (none)"
+                  }
+                />
+                <KvRow
+                  k="Destination status"
+                  v={
+                    data.destination_id === null || data.destination_id === undefined
+                      ? `Broadcast (${Math.round(data.delivery_ratio * data.nodes.length)}/${data.nodes.length} reached)`
+                      : data.destination_reached
+                        ? `Delivered @ ${data.destination_delivery_time !== null && data.destination_delivery_time !== undefined ? data.destination_delivery_time.toFixed(4) : "0.0000"} u`
+                        : `Not reached (TTL=${data.config.ttl})`
+                  }
+                />
+                <KvRow
+                  k="Path hops"
+                  v={
+                    extractedPath.available
+                      ? String(extractedPath.hopCount)
+                      : extractedPath.reason === "unreachable"
+                        ? "Not reached"
+                        : "Broadcast"
+                  }
+                />
+                <KvRow
+                  k="First-arrival path"
+                  v={
+                    extractedPath.available
+                      ? extractedPath.pathNodes.map((id) => `node-${id}`).join(" → ")
+                      : extractedPath.reason === "unreachable"
+                        ? "Destination Not Reached"
+                        : "No destination selected"
+                  }
+                />
+                <KvRow
+                  k="Forwarding branches"
+                  v={String(data.first_arrival_tree_edges?.length ?? 0)}
+                />
+                <KvRow
+                  k="Journey timeline events"
+                  v={String(data.journey_events?.length ?? 0)}
+                />
               </div>
-              <KvRow k="Delivery ratio" v={`${(data.delivery_ratio * 100).toFixed(1)}%`} />
-              <KvRow
-                k="Mean latency"
-                v={
-                  data.latency_stats.mean_latency !== null
-                    ? `${data.latency_stats.mean_latency.toFixed(4)} u`
-                    : "N/A"
-                }
-              />
-              <KvRow
-                k="P95 latency"
-                v={
-                  data.latency_stats.p95_latency !== null
-                    ? `${data.latency_stats.p95_latency.toFixed(4)} u`
-                    : "N/A"
-                }
-              />
-              <KvRow k="Transmissions" v={String(data.overhead.transmissions)} />
-              <KvRow k="Duplicate drops" v={String(data.duplicate_drops)} />
-              <KvRow
-                k="TP / FP / FN"
-                v={`${data.metrics.true_positives} / ${data.metrics.false_positives} / ${data.metrics.false_negatives}`}
-              />
-              <KvRow k="Graph F1" v={data.metrics.f1_score.toFixed(4)} />
-              <KvRow k="Jaccard" v={data.metrics.jaccard.toFixed(4)} />
-            </div>
+
+              <div className="wb-kv-section">
+                <div className="wb-kv-sec-head">
+                  <span className="wb-scope-tag is-eval">Evaluator Metrics</span>
+                </div>
+                <KvRow k="Delivery ratio" v={`${(data.delivery_ratio * 100).toFixed(1)}%`} />
+                <KvRow
+                  k="Mean latency"
+                  v={
+                    data.latency_stats.mean_latency !== null
+                      ? `${data.latency_stats.mean_latency.toFixed(4)} u`
+                      : "N/A"
+                  }
+                />
+                <KvRow
+                  k="P95 latency"
+                  v={
+                    data.latency_stats.p95_latency !== null
+                      ? `${data.latency_stats.p95_latency.toFixed(4)} u`
+                      : "N/A"
+                  }
+                />
+                <KvRow k="Transmissions" v={String(data.overhead.transmissions)} />
+                <KvRow k="Duplicate drops" v={String(data.duplicate_drops)} />
+                <KvRow
+                  k="TP / FP / FN"
+                  v={`${data.metrics.true_positives} / ${data.metrics.false_positives} / ${data.metrics.false_negatives}`}
+                />
+                <KvRow k="Graph F1" v={data.metrics.f1_score.toFixed(4)} />
+                <KvRow k="Jaccard" v={data.metrics.jaccard.toFixed(4)} />
+              </div>
+
+              <div className="wb-note">
+                <strong>Perspective Separation:</strong> Observer sees only {data.transmissions.length} public TX events ({data.config.scenario}); destination, payload, suppression drops, and forwarding branches remain Evaluator-only.
+              </div>
+            </>
           ))}
       </div>
     </aside>

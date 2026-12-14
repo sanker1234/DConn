@@ -166,9 +166,9 @@ export function GroupedBarChart({
                         height={barH}
                         fill={v.color}
                         fillOpacity={isHovered ? 1 : 0.88}
-                        stroke={isHovered ? "#172033" : "none"}
+                        stroke={isHovered ? "#151B26" : "none"}
                         strokeWidth={isHovered ? 1.2 : 0}
-                        rx={2}
+                        rx={1}
                         className="wb-chart-interactive"
                         tabIndex={rawVal !== null ? 0 : undefined}
                         role={rawVal !== null ? "graphics-symbol" : undefined}

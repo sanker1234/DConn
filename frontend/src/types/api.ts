@@ -2,7 +2,13 @@ export type ScenarioCode = "B0" | "B1" | "B2" | "B3";
 export type Perspective = "observer" | "evaluator_truth" | "evaluator_overlay";
 export type ProjectionMode = "2d" | "2.5d" | "3d";
 export type ElevationMode = "flat" | "synthetic_tx" | "eval_degree";
-export type WorkspaceId = "simulator" | "experiments" | "identity" | "graph" | "timing";
+export type WorkspaceId =
+  | "simulator"
+  | "custom_topology"
+  | "experiments"
+  | "identity"
+  | "graph"
+  | "timing";
 export type CorrelationAttackKind = "direct" | "exact_traffic" | "approximate_traffic";
 
 export interface SimulationConfig {
@@ -14,6 +20,10 @@ export interface SimulationConfig {
   transmission_delay: number;
   timing_jitter: number;
   extra_edge_probability: number;
+  source_node_id?: number;
+  destination_node_id?: number | null;
+  message_id?: string | null;
+  payload_label?: string | null;
 }
 
 export interface SimulationCreatedResponse {
@@ -101,9 +111,38 @@ export interface EvaluatorTransmissionEvent {
   message_id: string;
 }
 
+export type JourneyEventType =
+  | "transmission"
+  | "reception"
+  | "forwarding"
+  | "suppression"
+  | "delivery";
+
+export interface EvaluatorJourneyEvent {
+  seq: number;
+  event_type: JourneyEventType;
+  message_id: string;
+  node: number;
+  sender: number;
+  receiver: number | null;
+  sender_visible: string;
+  ttl: number;
+  time: number;
+  is_destination: boolean;
+}
+
 export interface EvaluatorSimulationResponse {
   run_id: string;
   perspective: "evaluator_truth" | "evaluator_overlay";
+  source_id?: number;
+  destination_id?: number | null;
+  destination_reached?: boolean | null;
+  destination_delivery_time?: number | null;
+  message_id?: string;
+  payload_label?: string | null;
+  first_arrival_parent?: Record<number, number>;
+  first_arrival_tree_edges?: [number, number][];
+  journey_events?: EvaluatorJourneyEvent[];
   config: SimulationConfig;
   nodes: EvaluatorNode[];
   ground_truth_edges: [number, number][];
@@ -775,6 +814,165 @@ export interface TimingSweepResponse {
   sweep_id: string;
   config: TimingSweepConfig;
   rows: TimingSweepRow[];
+}
+
+// ---------------------------------------------------------------------------
+// Custom Topology Editor & Explicit Custom Simulation
+// ---------------------------------------------------------------------------
+
+export interface CustomTopologyNode {
+  id: number;
+  label: string;
+  x: number;
+  y: number;
+}
+
+export interface CustomTopologyEdge {
+  u: number;
+  v: number;
+}
+
+export interface CustomTopologyRecord {
+  topology_id: string;
+  name: string;
+  created_at: string;
+  node_count: number;
+  edge_count: number;
+  source_node_id: number;
+  nodes: CustomTopologyNode[];
+  edges: CustomTopologyEdge[];
+}
+
+export interface CustomTopologyCreateRequest {
+  name: string;
+  nodes: CustomTopologyNode[];
+  edges: CustomTopologyEdge[];
+  source_node_id: number;
+}
+
+export interface CustomTopologySimulationRequest {
+  topology_name?: string;
+  nodes: CustomTopologyNode[];
+  edges: CustomTopologyEdge[];
+  source_node_id: number;
+  destination_node_id?: number | null;
+  message_id?: string | null;
+  payload_label?: string | null;
+  scenario: ScenarioCode;
+  seed: number;
+  epoch: number;
+  ttl: number;
+  transmission_delay: number;
+  timing_jitter: number;
+}
+
+export interface CustomTopologySimConfig {
+  scenario: ScenarioCode;
+  seed: number;
+  epoch: number;
+  ttl: number;
+  transmission_delay: number;
+  timing_jitter: number;
+  destination_node_id?: number | null;
+  message_id?: string | null;
+  payload_label?: string | null;
+}
+
+export interface ObserverCustomSimulationSummary {
+  run_id: string;
+  created_at: string;
+  topology_name: string;
+  node_count: number;
+  scenario: ScenarioCode;
+  seed: number;
+  epoch: number;
+  ttl: number;
+  transmission_delay: floatOrNumber;
+  timing_jitter: floatOrNumber;
+  perspective: "observer";
+}
+
+type floatOrNumber = number;
+
+export interface EvaluatorCustomSimulationSummary {
+  run_id: string;
+  created_at: string;
+  topology_name: string;
+  node_count: number;
+  edge_count: number;
+  scenario: ScenarioCode;
+  source_node_id: number;
+  destination_node_id?: number | null;
+  message_id?: string | null;
+  payload_label?: string | null;
+  seed: number;
+  epoch: number;
+  ttl: number;
+  transmission_delay: number;
+  timing_jitter: number;
+  perspective: "evaluator_truth" | "evaluator_overlay";
+}
+
+export type ScopedCustomSimulationSummary =
+  | ObserverCustomSimulationSummary
+  | EvaluatorCustomSimulationSummary;
+
+export interface CustomTopologyComparisonRequest {
+  custom_run_id?: string;
+  nodes?: CustomTopologyNode[];
+  edges?: CustomTopologyEdge[];
+  source_node_id?: number;
+  seed: number;
+  epoch: number;
+  ttl: number;
+  transmission_delay: number;
+  timing_jitter: number;
+}
+
+export interface CustomTopologyInvestigationRequest {
+  custom_run_id?: string;
+  nodes?: CustomTopologyNode[];
+  edges?: CustomTopologyEdge[];
+  source_node_id?: number;
+  scenario: ScenarioCode;
+  seed: number;
+  epochs: number[];
+  ttl: number;
+  transmission_delay: number;
+  timing_jitter: number;
+  timing_tolerance: number;
+}
+
+export interface CustomTopologyTTLInferenceRequest {
+  custom_run_id?: string;
+  nodes?: CustomTopologyNode[];
+  edges?: CustomTopologyEdge[];
+  source_node_id?: number;
+  scenario: ScenarioCode;
+  seed: number;
+  epoch: number;
+  num_messages: number;
+  ttl: number;
+  transmission_delay: number;
+  timing_jitter: number;
+  delay_padding: number;
+  timing_seed: number;
+  workload_seed: number;
+  mode: TTLInferenceMode;
+  max_parent_candidates: number | null;
+}
+
+export interface CustomTopologyTimingSweepRequest {
+  custom_run_id?: string;
+  nodes?: CustomTopologyNode[];
+  edges?: CustomTopologyEdge[];
+  source_node_id?: number;
+  seed: number;
+  timing_jitter: number;
+  tolerances: number[];
+  epochs: number[];
+  ttl: number;
+  transmission_delay: number;
 }
 
 export const SCENARIO_LABELS: Record<

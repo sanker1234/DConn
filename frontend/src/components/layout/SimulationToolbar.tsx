@@ -50,7 +50,7 @@ export function SimulationToolbar({
             step={2}
             value={config.node_count}
             onChange={(e) => updateConfig({ node_count: Number(e.target.value) })}
-            style={{ width: 92, accentColor: "var(--accent-primary)" }}
+            style={{ width: 92, accentColor: "var(--accent-secondary)" }}
           />
           <span className="mono" style={{ minWidth: 24, color: "var(--text)" }}>
             {config.node_count}
@@ -114,6 +114,81 @@ export function SimulationToolbar({
             <option value={0.2}>0.20 u</option>
             <option value={0.45}>0.45 u</option>
           </select>
+        </label>
+
+        <label className="wb-field" title="Message originating source node">
+          <span>Src</span>
+          <select
+            className="wb-select"
+            aria-label="Message source node"
+            value={config.source_node_id ?? 0}
+            onChange={(e) => updateConfig({ source_node_id: Number(e.target.value) })}
+          >
+            {Array.from({ length: config.node_count }, (_, idx) => (
+              <option key={`src-${idx}`} value={idx}>
+                node-{idx}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="wb-field" title="Optional intended destination node to evaluate delivery">
+          <span>Dst</span>
+          <select
+            className="wb-select"
+            aria-label="Intended destination node"
+            value={
+              config.destination_node_id !== null && config.destination_node_id !== undefined
+                ? String(config.destination_node_id)
+                : ""
+            }
+            onChange={(e) => {
+              const raw = e.target.value;
+              if (raw === "") {
+                updateConfig({ destination_node_id: null });
+                return;
+              }
+              const parsed = Number(raw);
+              updateConfig({
+                destination_node_id: Number.isInteger(parsed) ? parsed : null,
+              });
+            }}
+          >
+            <option value="">None (Broadcast)</option>
+            {Array.from({ length: config.node_count }, (_, idx) => (
+              <option key={`dst-${idx}`} value={String(idx)}>
+                node-{idx}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="wb-field" title="Custom message ID (leave blank for deterministic auto-ID)">
+          <span>Msg ID</span>
+          <input
+            type="text"
+            className="wb-input"
+            style={{ width: 72 }}
+            maxLength={64}
+            placeholder="auto"
+            aria-label="Message identifier"
+            value={config.message_id ?? ""}
+            onChange={(e) => updateConfig({ message_id: e.target.value || null })}
+          />
+        </label>
+
+        <label className="wb-field" title="Optional message payload label (Evaluator-only telemetry)">
+          <span>Payload</span>
+          <input
+            type="text"
+            className="wb-input"
+            style={{ width: 92 }}
+            maxLength={120}
+            placeholder="optional"
+            aria-label="Optional payload label"
+            value={config.payload_label ?? ""}
+            onChange={(e) => updateConfig({ payload_label: e.target.value || null })}
+          />
         </label>
 
         <button

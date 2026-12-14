@@ -192,5 +192,8 @@ def test_frontend_stage4_api_integration_files_exist_with_expected_endpoints():
     assert "ttl_inference_summary" in explorer_tsx
     assert "isLoading" in explorer_tsx and "error" in explorer_tsx
     assert "No rows match the active dataset filters." in explorer_tsx
-    assert "fetchStage4Figures" in gallery_tsx
-    assert "Failed to load Stage 4 figures" in gallery_tsx
+    assert "fetchStage4Dataset" in gallery_tsx
+    assert "workload_correlation_summary" in gallery_tsx
+    assert "ttl_inference_summary" in gallery_tsx
+    assert "Failed to load Stage 4 summary datasets" in gallery_tsx
+    assert "fetchStage4Figures" not in gallery_tsx

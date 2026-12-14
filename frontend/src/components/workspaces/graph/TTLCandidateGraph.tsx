@@ -198,7 +198,7 @@ export function TTLCandidateGraph({
               height="28"
               patternUnits="userSpaceOnUse"
             >
-              <circle cx="1" cy="1" r="0.85" fill="#CBD5E1" opacity="0.65" />
+              <circle cx="1" cy="1" r="0.85" fill="#CBD4DF" opacity="0.7" />
             </pattern>
           </defs>
           <rect width={SVG_W} height={SVG_H} fill="url(#dconnTtlGrid)" />
@@ -238,7 +238,7 @@ export function TTLCandidateGraph({
               const stroke = isSelected
                 ? "#B45309"
                 : isHovered
-                  ? "#172033"
+                  ? "#151B26"
                   : baseStroke;
 
               const isDashed =
@@ -334,9 +334,9 @@ export function TTLCandidateGraph({
                 : `d:${n.rawEvaluator?.degree ?? 0} tx:${n.txCount}`;
 
               const cardFill = isSelNode
-                ? "#FFF8EC"
+                ? "#FEF3C7"
                 : isHoveredNode || isEdgeEndpoint
-                  ? "#F0F6FF"
+                  ? "#EBF5F4"
                   : n.hasZeroParentEvent && !n.hasUniqueEvent && !n.hasAmbiguousEvent
                     ? "#F8FAFC"
                     : "#FFFFFF";
@@ -345,7 +345,7 @@ export function TTLCandidateGraph({
                 isSelNode || isEdgeEndpoint
                   ? "#B45309"
                   : isHoveredNode
-                    ? "#356AE6"
+                    ? "#0F766E"
                     : n.hasAmbiguousEvent
                       ? "#356AE6"
                       : n.hasUniqueEvent
@@ -372,7 +372,7 @@ export function TTLCandidateGraph({
                     y={cy - boxH / 2}
                     width={boxW}
                     height={boxH}
-                    rx={4}
+                    rx={2}
                     fill={cardFill}
                     stroke={cardStroke}
                     strokeWidth={isSelNode || isEdgeEndpoint || isHoveredNode ? 1.9 : 1.2}
@@ -381,8 +381,8 @@ export function TTLCandidateGraph({
                     x={cx}
                     y={cy - 1.5}
                     textAnchor="middle"
-                    fill="#172033"
-                    fontSize="9.5"
+                    fill="#151B26"
+                    fontSize="10"
                     fontWeight={600}
                     fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
                   >
@@ -393,7 +393,7 @@ export function TTLCandidateGraph({
                     y={cy + 9.5}
                     textAnchor="middle"
                     fill="#64748B"
-                    fontSize="8"
+                    fontSize="8.5"
                     fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
                   >
                     {subText}

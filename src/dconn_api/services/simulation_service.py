@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Callable
+from dataclasses import dataclass, field
+from typing import Any, Callable
 
 import pandas as pd
 
@@ -45,6 +45,15 @@ class LiveGraphSnapshot:
     latency_stats: dict[str, object]
     overhead: dict[str, object]
     duplicate_drops: int = 0
+    source_id: int = 0
+    destination_id: int | None = None
+    destination_reached: bool | None = None
+    destination_delivery_time: float | None = None
+    message_id: str = ""
+    payload_label: str | None = None
+    first_arrival_parent: dict[int, int] = field(default_factory=dict)
+    first_arrival_tree_edges: list[tuple[int, int]] = field(default_factory=list)
+    journey_events: list[dict[str, object]] = field(default_factory=list)
 
 
 @dataclass
@@ -307,26 +316,14 @@ def run_live_scenario_comparison(
     )
 
 
-def run_timing_tolerance_sweep(
-    node_count: int = 30,
-    seed: int = 11,
-    timing_jitter: float = 0.2,
-    tolerances: tuple[float, ...] = (0.0, 0.05, 0.1, 0.2, 0.3, 0.4, 0.45, 0.6, 0.8),
-    epochs: tuple[int, ...] = (0, 1, 2, 3, 4),
-    ttl: int = 10,
-    transmission_delay: float = 1.0,
+def evaluate_timing_tolerance_sweep_runs(
+    *,
+    suite: list[Any],
+    node_count: int,
+    timing_jitter: float,
+    tolerances: tuple[float, ...],
 ) -> pd.DataFrame:
-    """Evaluate exact vs approximate correlation across timing_tolerance values using dconn."""
-    suite = run_multi_epoch_suite(
-        node_counts=(node_count,),
-        epochs=epochs,
-        seed=seed,
-        ttl=ttl,
-        transmission_delay=transmission_delay,
-        timing_jitter=timing_jitter,
-        timing_seed=1000 + seed,
-    )
-
+    """Aggregate exact vs approximate correlation across timing_tolerance values for B0 and B3."""
     rows: list[dict[str, object]] = []
     target_runs = [run for run in suite if run.scenario in ("B0", "B3")]
 
@@ -368,6 +365,33 @@ def run_timing_tolerance_sweep(
         )
         .sort_values(["scenario", "timing_tolerance"])
         .reset_index(drop=True)
+    )
+
+
+def run_timing_tolerance_sweep(
+    node_count: int = 30,
+    seed: int = 11,
+    timing_jitter: float = 0.2,
+    tolerances: tuple[float, ...] = (0.0, 0.05, 0.1, 0.2, 0.3, 0.4, 0.45, 0.6, 0.8),
+    epochs: tuple[int, ...] = (0, 1, 2, 3, 4),
+    ttl: int = 10,
+    transmission_delay: float = 1.0,
+) -> pd.DataFrame:
+    """Evaluate exact vs approximate correlation across timing_tolerance values using dconn."""
+    suite = run_multi_epoch_suite(
+        node_counts=(node_count,),
+        epochs=epochs,
+        seed=seed,
+        ttl=ttl,
+        transmission_delay=transmission_delay,
+        timing_jitter=timing_jitter,
+        timing_seed=1000 + seed,
+    )
+    return evaluate_timing_tolerance_sweep_runs(
+        suite=suite,
+        node_count=node_count,
+        timing_jitter=timing_jitter,
+        tolerances=tolerances,
     )
 
 

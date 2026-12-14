@@ -1,9 +1,14 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Download, Play, ShieldAlert } from "lucide-react";
-import { createTimingSweep, fetchTimingSweep } from "../../../api/client";
+import {
+  createCustomTopologyTimingSweep,
+  createTimingSweep,
+  fetchTimingSweep,
+} from "../../../api/client";
 import { useWorkbenchStore } from "../../../store/workbenchStore";
-import type { TimingSweepConfig } from "../../../types/api";
+import type { ScopedCustomSimulationSummary, TimingSweepConfig } from "../../../types/api";
+import { CustomSimulationSelectorBar } from "../custom/CustomSimulationSelectorBar";
 import { downloadCsv, downloadJson } from "../../../utils/export";
 import {
   parseFloatList,
@@ -16,6 +21,10 @@ import { GroupedBarChart, MultiLineChart } from "../../charts/ResearchCharts";
 export function TimingSweepPane() {
   const storedCfg = useWorkbenchStore((s) => s.timingSweepConfig);
   const setStoredCfg = useWorkbenchStore((s) => s.setTimingSweepConfig);
+  const analysisSourceMode = useWorkbenchStore((s) => s.analysisSourceMode);
+  const selectedCustomRunId = useWorkbenchStore((s) => s.selectedCustomAnalysisRunId);
+  const isCustomMode = analysisSourceMode === "custom";
+  const lastSyncedRunRef = useRef<string | null>(null);
 
   const [nodeCount, setNodeCount] = useState(storedCfg.node_count);
   const [seed, setSeed] = useState(storedCfg.seed);
@@ -48,9 +57,54 @@ export function TimingSweepPane() {
     return { cfg, errors: errs };
   }, [nodeCount, seed, jitter, delay, ttl, epochsRaw, tolerancesRaw]);
 
+  const handleSelectCustomRunMeta = useCallback(
+    (run: ScopedCustomSimulationSummary | null) => {
+      if (!run) {
+        lastSyncedRunRef.current = null;
+        return;
+      }
+      if (lastSyncedRunRef.current === run.run_id) return;
+      lastSyncedRunRef.current = run.run_id;
+      const baseEpochs = [0, 1, 2, 3, 4];
+      const epochs = baseEpochs.includes(run.epoch)
+        ? baseEpochs
+        : [...baseEpochs, run.epoch].sort((a, b) => a - b);
+      setNodeCount(run.node_count);
+      setSeed(run.seed);
+      setJitter(run.timing_jitter);
+      setDelay(run.transmission_delay);
+      setTtl(run.ttl);
+      setEpochsRaw(epochs.join(", "));
+      setStoredCfg({
+        ...storedCfg,
+        node_count: run.node_count,
+        seed: run.seed,
+        timing_jitter: run.timing_jitter,
+        transmission_delay: run.transmission_delay,
+        ttl: run.ttl,
+        epochs,
+      });
+    },
+    [setStoredCfg, storedCfg],
+  );
+
   const createSweepQuery = useQuery({
-    queryKey: ["timing-sweep-create", storedCfg],
-    queryFn: () => createTimingSweep(storedCfg),
+    queryKey: isCustomMode
+      ? ["timing-custom-sweep-create", selectedCustomRunId, storedCfg]
+      : ["timing-sweep-create", storedCfg],
+    queryFn: () =>
+      isCustomMode
+        ? createCustomTopologyTimingSweep({
+            custom_run_id: selectedCustomRunId as string,
+            seed: storedCfg.seed,
+            timing_jitter: storedCfg.timing_jitter,
+            tolerances: storedCfg.tolerances,
+            epochs: storedCfg.epochs,
+            ttl: storedCfg.ttl,
+            transmission_delay: storedCfg.transmission_delay,
+          })
+        : createTimingSweep(storedCfg),
+    enabled: !isCustomMode || Boolean(selectedCustomRunId),
     staleTime: Infinity,
   });
 
@@ -145,6 +199,11 @@ export function TimingSweepPane() {
 
   return (
     <div className="wb-exp-content">
+      <CustomSimulationSelectorBar
+        requirementNote="Timing-tolerance sweep (δ) requires ≥ 2 epochs executed across B0 & B3 on the exact selected custom topology."
+        onSelectRunMeta={handleSelectCustomRunMeta}
+      />
+
       {/* Grouped Timing Sweep Controls */}
       <div className="wb-exp-param-strip">
         <div className="wb-ttl-config-row">
@@ -158,6 +217,7 @@ export function TimingSweepPane() {
                 style={{ width: 56 }}
                 min={2}
                 max={500}
+                disabled={isCustomMode}
                 value={nodeCount}
                 onChange={(e) => setNodeCount(Number(e.target.value))}
               />
@@ -298,7 +358,10 @@ export function TimingSweepPane() {
         </div>
         <div className="wb-exp-status-right">
           <span className="wb-prov-badge is-eval">
-            <ShieldAlert size={11} aria-hidden="true" /> Evaluator Sweep Output (POST /api/v1/timing/sweeps)
+            <ShieldAlert size={11} aria-hidden="true" />{" "}
+            {isCustomMode
+              ? "Evaluator Sweep Output (POST /api/v1/custom-topologies/timing-sweeps)"
+              : "Evaluator Sweep Output (POST /api/v1/timing/sweeps)"}
           </span>
         </div>
       </div>

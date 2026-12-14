@@ -1,8 +1,10 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Download, Eye, Play, Search, ShieldAlert } from "lucide-react";
 import {
   createComparison,
+  createCustomTopologyComparison,
+  createCustomTopologyInvestigation,
   createIdentityInvestigation,
   fetchComparison,
   fetchIdentityInvestigation,
@@ -18,7 +20,9 @@ import type {
   ObserverIdentityInvestigationResponse,
   Perspective,
   ScenarioCode,
+  ScopedCustomSimulationSummary,
 } from "../../../types/api";
+import { CustomSimulationSelectorBar } from "../custom/CustomSimulationSelectorBar";
 import { SCENARIO_LABELS } from "../../../types/api";
 import { downloadCsv, downloadJson } from "../../../utils/export";
 import { parseIntList, validateComparisonConfig, validateInvestigationConfig } from "../../../utils/validation";
@@ -57,6 +61,10 @@ export function ScenarioComparisonPane({ perspective }: { perspective: Perspecti
   const setIncludeCorrelation = useWorkbenchStore((s) => s.setExpIncludeCorrelation);
   const openScenarioInSimulator = useWorkbenchStore((s) => s.openScenarioInSimulator);
   const openScenarioInIdentityLab = useWorkbenchStore((s) => s.openScenarioInIdentityLab);
+  const analysisSourceMode = useWorkbenchStore((s) => s.analysisSourceMode);
+  const selectedCustomRunId = useWorkbenchStore((s) => s.selectedCustomAnalysisRunId);
+  const isCustomMode = analysisSourceMode === "custom";
+  const lastSyncedRunRef = useRef<string | null>(null);
 
   const [draft, setDraft] = useState<ComparisonConfig>(storedCfg);
   const [epochsRaw, setEpochsRaw] = useState<string>("0, 1, 2, 3, 4");
@@ -88,10 +96,46 @@ export function ScenarioComparisonPane({ perspective }: { perspective: Perspecti
 
   const allErrors = useMemo(() => Array.from(new Set([...cmpErrors, ...invErrors])), [cmpErrors, invErrors]);
 
-  // Step 1: POST /api/v1/comparisons
+  const handleSelectCustomRunMeta = useCallback(
+    (run: ScopedCustomSimulationSummary | null) => {
+      if (!run) {
+        lastSyncedRunRef.current = null;
+        return;
+      }
+      if (lastSyncedRunRef.current === run.run_id) return;
+      lastSyncedRunRef.current = run.run_id;
+      const nextCfg: ComparisonConfig = {
+        node_count: run.node_count,
+        seed: run.seed,
+        epoch: run.epoch,
+        ttl: run.ttl,
+        transmission_delay: run.transmission_delay,
+        timing_jitter: run.timing_jitter,
+      };
+      setDraft(nextCfg);
+      setStoredCfg(nextCfg);
+      setSelectedScenario(run.scenario);
+    },
+    [setStoredCfg],
+  );
+
+  // Step 1: POST /api/v1/comparisons (or custom-topologies/comparisons when custom run selected)
   const createCmpQuery = useQuery({
-    queryKey: ["exp-comparison-create", storedCfg],
-    queryFn: () => createComparison(storedCfg),
+    queryKey: isCustomMode
+      ? ["exp-custom-comparison-create", selectedCustomRunId, storedCfg]
+      : ["exp-comparison-create", storedCfg],
+    queryFn: () =>
+      isCustomMode
+        ? createCustomTopologyComparison({
+            custom_run_id: selectedCustomRunId as string,
+            seed: storedCfg.seed,
+            epoch: storedCfg.epoch,
+            ttl: storedCfg.ttl,
+            transmission_delay: storedCfg.transmission_delay,
+            timing_jitter: storedCfg.timing_jitter,
+          })
+        : createComparison(storedCfg),
+    enabled: !isCustomMode || Boolean(selectedCustomRunId),
     staleTime: Infinity,
   });
 
@@ -107,29 +151,50 @@ export function ScenarioComparisonPane({ perspective }: { perspective: Perspecti
 
   // Step 3: Live multi-epoch identity correlation for B0-B3 strictly scoped to current perspective
   const corrMatrixQuery = useQuery({
-    queryKey: [
-      "exp-comparison-corr",
-      storedCfg,
-      appliedEpochs,
-      appliedTolerance,
-      perspective,
-      includeCorrelation,
-    ],
-    enabled: includeCorrelation,
+    queryKey: isCustomMode
+      ? [
+          "exp-custom-comparison-corr",
+          selectedCustomRunId,
+          storedCfg,
+          appliedEpochs,
+          appliedTolerance,
+          perspective,
+          includeCorrelation,
+        ]
+      : [
+          "exp-comparison-corr",
+          storedCfg,
+          appliedEpochs,
+          appliedTolerance,
+          perspective,
+          includeCorrelation,
+        ],
+    enabled: includeCorrelation && (!isCustomMode || Boolean(selectedCustomRunId)),
     staleTime: Infinity,
     queryFn: async () => {
       const entries = await Promise.all(
         SCENARIO_CODES.map(async (scenario) => {
-          const created = await createIdentityInvestigation({
-            scenario,
-            node_count: storedCfg.node_count,
-            seed: storedCfg.seed,
-            epochs: appliedEpochs,
-            ttl: storedCfg.ttl,
-            transmission_delay: storedCfg.transmission_delay,
-            timing_jitter: storedCfg.timing_jitter,
-            timing_tolerance: appliedTolerance,
-          });
+          const created = isCustomMode
+            ? await createCustomTopologyInvestigation({
+                custom_run_id: selectedCustomRunId as string,
+                scenario,
+                seed: storedCfg.seed,
+                epochs: appliedEpochs,
+                ttl: storedCfg.ttl,
+                transmission_delay: storedCfg.transmission_delay,
+                timing_jitter: storedCfg.timing_jitter,
+                timing_tolerance: appliedTolerance,
+              })
+            : await createIdentityInvestigation({
+                scenario,
+                node_count: storedCfg.node_count,
+                seed: storedCfg.seed,
+                epochs: appliedEpochs,
+                ttl: storedCfg.ttl,
+                transmission_delay: storedCfg.transmission_delay,
+                timing_jitter: storedCfg.timing_jitter,
+                timing_tolerance: appliedTolerance,
+              });
           const data = await fetchIdentityInvestigation(created.investigation_id, perspective);
           return [scenario, data] as const;
         }),
@@ -350,6 +415,11 @@ export function ScenarioComparisonPane({ perspective }: { perspective: Perspecti
 
   return (
     <div className="wb-exp-content">
+      <CustomSimulationSelectorBar
+        requirementNote="Executes B0–B3 on the exact selected custom topology (and multi-epoch correlation when enabled)"
+        onSelectRunMeta={handleSelectCustomRunMeta}
+      />
+
       {/* Grouped Parameter Configuration Ribbon */}
       <div className="wb-exp-param-strip">
         <div className="wb-ttl-config-row">
@@ -381,6 +451,7 @@ export function ScenarioComparisonPane({ perspective }: { perspective: Perspecti
                 style={{ width: 58 }}
                 min={2}
                 max={500}
+                disabled={isCustomMode}
                 value={draft.node_count}
                 onChange={(e) => setDraft({ ...draft, node_count: Number(e.target.value) })}
               />

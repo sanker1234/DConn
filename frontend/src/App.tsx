@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
   createSimulation,
   fetchHealth,
@@ -8,6 +8,7 @@ import {
 import { SimulationToolbar } from "./components/layout/SimulationToolbar";
 import { TopGlobalBar } from "./components/layout/TopGlobalBar";
 import { MeshSimulatorWorkspace } from "./components/workspaces/MeshSimulatorWorkspace";
+import { CustomTopologyWorkspace } from "./components/workspaces/custom/CustomTopologyWorkspace";
 import { ExperimentManagerWorkspace } from "./components/workspaces/experiments/ExperimentManagerWorkspace";
 import { IdentityInvestigationWorkspace } from "./components/workspaces/identity/IdentityInvestigationWorkspace";
 import { GraphForensicsWorkspace } from "./components/workspaces/graph/GraphForensicsWorkspace";
@@ -36,6 +37,7 @@ export function App() {
     queryKey: ["simulation-create", config],
     queryFn: () => createSimulation(config),
     enabled: workspace === "simulator",
+    placeholderData: keepPreviousData,
     staleTime: Infinity,
   });
 
@@ -46,6 +48,11 @@ export function App() {
     queryKey: ["simulation-view", runId, perspective],
     queryFn: () => fetchSimulation(runId as string, perspective),
     enabled: workspace === "simulator" && Boolean(runId),
+    // Never retain Evaluator data across a switch into Observer (Public) perspective.
+    placeholderData: (prev) =>
+      prev && (perspective !== "observer" || prev.perspective === "observer")
+        ? prev
+        : undefined,
     staleTime: Infinity,
   });
 
@@ -72,6 +79,10 @@ export function App() {
             isLoading={createRunQuery.isLoading || simDataQuery.isLoading}
             error={combinedError}
           />
+        </div>
+      ) : workspace === "custom_topology" ? (
+        <div className="wb-body">
+          <CustomTopologyWorkspace />
         </div>
       ) : workspace === "experiments" ? (
         <div className="wb-body">

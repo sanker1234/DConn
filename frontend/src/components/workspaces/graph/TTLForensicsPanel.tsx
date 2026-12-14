@@ -2,7 +2,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { Search } from "lucide-react";
-import { createTTLInference, fetchTTLInference } from "../../../api/client";
+import {
+  createCustomTopologyTTLInference,
+  createTTLInference,
+  fetchTTLInference,
+} from "../../../api/client";
 import { useWorkbenchStore } from "../../../store/workbenchStore";
 import type {
   EvaluatorTTLCandidateObservation,
@@ -43,6 +47,9 @@ export function TTLForensicsPanel() {
   const setSelectedNodeKey = useWorkbenchStore((s) => s.setGraphSelectedNodeKey);
   const selectedEdge = useWorkbenchStore((s) => s.graphSelectedEdge);
   const setSelectedEdge = useWorkbenchStore((s) => s.setGraphSelectedEdge);
+  const analysisSourceMode = useWorkbenchStore((s) => s.analysisSourceMode);
+  const selectedCustomRunId = useWorkbenchStore((s) => s.selectedCustomAnalysisRunId);
+  const isCustomMode = analysisSourceMode === "custom";
 
   const [draft, setDraft] = useState<TTLInferenceConfig>(storedCfg);
   const [leftTab, setLeftTab] = useState<"edges" | "events" | "nodes">("edges");
@@ -72,8 +79,28 @@ export function TTLForensicsPanel() {
   const errors = useMemo(() => validateTTLInferenceConfig(draft), [draft]);
 
   const createQuery = useQuery({
-    queryKey: ["ttl-inference-create", storedCfg],
-    queryFn: () => createTTLInference(storedCfg),
+    queryKey: isCustomMode
+      ? ["ttl-inference-custom-create", selectedCustomRunId, storedCfg]
+      : ["ttl-inference-create", storedCfg],
+    queryFn: () =>
+      isCustomMode
+        ? createCustomTopologyTTLInference({
+            custom_run_id: selectedCustomRunId as string,
+            scenario: storedCfg.scenario,
+            seed: storedCfg.seed,
+            epoch: storedCfg.epoch,
+            num_messages: storedCfg.num_messages,
+            ttl: storedCfg.ttl,
+            transmission_delay: storedCfg.transmission_delay,
+            timing_jitter: storedCfg.timing_jitter,
+            delay_padding: storedCfg.delay_padding,
+            timing_seed: storedCfg.timing_seed,
+            workload_seed: storedCfg.workload_seed,
+            mode: storedCfg.mode,
+            max_parent_candidates: storedCfg.max_parent_candidates,
+          })
+        : createTTLInference(storedCfg),
+    enabled: !isCustomMode || Boolean(selectedCustomRunId),
     staleTime: Infinity,
   });
 
@@ -234,6 +261,8 @@ export function TTLForensicsPanel() {
         queryError={queryError}
         perspective={perspective}
         disclosureMode={obsScenario?.disclosure_mode}
+        customModeActive={isCustomMode}
+        customNodeCount={data?.config.node_count}
         onChangeDraft={setDraft}
         onSubmit={handleSubmit}
       />

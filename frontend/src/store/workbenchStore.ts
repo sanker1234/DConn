@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type {
   ComparisonConfig,
   CorrelationAttackKind,
+  CustomTopologySimConfig,
   ElevationMode,
   GraphAttackMode,
   IdentityInvestigationConfig,
@@ -14,6 +15,12 @@ import type {
   TimingSweepConfig,
   WorkspaceId,
 } from "../types/api";
+import {
+  createEmptyCustomTopologyDraft,
+  type CustomTopologyDraft,
+  type CustomTopologyTool,
+} from "../utils/customTopologyEditor";
+import type { JourneyFocusMode } from "../utils/journeyFocus";
 
 export interface LayerVisibility {
   links: boolean;
@@ -33,6 +40,7 @@ interface WorkbenchState {
   perspective: Perspective;
   projection: ProjectionMode;
   elevationMode: ElevationMode;
+  journeyFocus: JourneyFocusMode;
   layers: LayerVisibility;
 
   navigatorOpen: boolean;
@@ -78,11 +86,26 @@ interface WorkbenchState {
   timingSubView: TimingSubView;
   timingSweepConfig: TimingSweepConfig;
 
+  // Custom Topology workspace state (kept separate from Mesh Simulator automatic topology)
+  customDraft: CustomTopologyDraft;
+  customTool: CustomTopologyTool;
+  customEditorSelectedNodeId: number | null;
+  customEditorSelectedEdge: [number, number] | null;
+  customPendingConnectFrom: number | null;
+  customViewMode: "editor" | "results";
+  customSimConfig: CustomTopologySimConfig;
+  customSimRunId: string | null;
+
+  // Stage 2: Cross-workspace analysis source (standard Mesh Generator vs Custom Simulation Run)
+  analysisSourceMode: "standard" | "custom";
+  selectedCustomAnalysisRunId: string | null;
+
   setWorkspace: (ws: WorkspaceId) => void;
   updateConfig: (patch: Partial<SimulationConfig>) => void;
   setPerspective: (perspective: Perspective) => void;
   setProjection: (projection: ProjectionMode) => void;
   setElevationMode: (mode: ElevationMode) => void;
+  setJourneyFocus: (mode: JourneyFocusMode) => void;
   toggleLayer: (layer: keyof LayerVisibility) => void;
   toggleDock: (dock: "navigatorOpen" | "inspectorOpen" | "consoleOpen") => void;
   setInspectorTab: (tab: InspectorTab) => void;
@@ -127,6 +150,26 @@ interface WorkbenchState {
   setTtlEvalTarget: (target: TTLInferenceTarget) => void;
   setTimingSubView: (view: TimingSubView) => void;
   setTimingSweepConfig: (cfg: TimingSweepConfig) => void;
+
+  setCustomDraft: (draft: CustomTopologyDraft) => void;
+  setCustomTool: (tool: CustomTopologyTool) => void;
+  setCustomEditorSelectedNodeId: (nodeId: number | null) => void;
+  setCustomEditorSelectedEdge: (edge: [number, number] | null) => void;
+  setCustomPendingConnectFrom: (nodeId: number | null) => void;
+  setCustomViewMode: (mode: "editor" | "results") => void;
+  updateCustomSimConfig: (patch: Partial<CustomTopologySimConfig>) => void;
+  setCustomSimRunId: (runId: string | null) => void;
+  setAnalysisSourceMode: (mode: "standard" | "custom") => void;
+  setSelectedCustomAnalysisRunId: (runId: string | null) => void;
+  openCustomRunInWorkspace: (
+    workspace: "experiments" | "identity" | "graph" | "timing",
+    runId: string,
+    opts?: {
+      expSubView?: ExperimentSubView;
+      graphAttackMode?: GraphAttackMode;
+      timingSubView?: TimingSubView;
+    },
+  ) => void;
 }
 
 export const useWorkbenchStore = create<WorkbenchState>((set) => ({
@@ -140,10 +183,15 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => ({
     transmission_delay: 1.0,
     timing_jitter: 0.0,
     extra_edge_probability: 0.15,
+    source_node_id: 0,
+    destination_node_id: null,
+    message_id: null,
+    payload_label: null,
   },
   perspective: "observer",
   projection: "2.5d",
   elevationMode: "synthetic_tx",
+  journeyFocus: "destination_path",
   layers: {
     links: true,
     activity: true,
@@ -239,6 +287,27 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => ({
     transmission_delay: 1.0,
   },
 
+  customDraft: createEmptyCustomTopologyDraft(),
+  customTool: "select",
+  customEditorSelectedNodeId: null,
+  customEditorSelectedEdge: null,
+  customPendingConnectFrom: null,
+  customViewMode: "editor",
+  customSimConfig: {
+    scenario: "B0",
+    seed: 11,
+    epoch: 1,
+    ttl: 10,
+    transmission_delay: 1.0,
+    timing_jitter: 0.0,
+    destination_node_id: null,
+    message_id: null,
+    payload_label: null,
+  },
+  customSimRunId: null,
+  analysisSourceMode: "standard",
+  selectedCustomAnalysisRunId: null,
+
   setWorkspace: (workspace) => set({ workspace }),
 
   updateConfig: (patch) =>
@@ -247,9 +316,30 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => ({
       if (next.timing_jitter > next.transmission_delay) {
         next.timing_jitter = next.transmission_delay;
       }
+      const nodeCount =
+        typeof next.node_count === "number" && Number.isFinite(next.node_count)
+          ? Math.max(2, Math.floor(next.node_count))
+          : 18;
+      next.node_count = nodeCount;
+      const maxId = Math.max(0, nodeCount - 1);
+      const src =
+        typeof next.source_node_id === "number" && Number.isFinite(next.source_node_id)
+          ? Math.max(0, Math.min(maxId, Math.floor(next.source_node_id)))
+          : 0;
+      next.source_node_id = src;
+      if (next.destination_node_id !== null && next.destination_node_id !== undefined) {
+        const dst = Number(next.destination_node_id);
+        if (!Number.isInteger(dst) || dst < 0 || dst > maxId) {
+          next.destination_node_id = null;
+        } else {
+          next.destination_node_id = dst;
+        }
+      } else {
+        next.destination_node_id = null;
+      }
       return {
         config: next,
-        selectedNodeId: 0,
+        selectedNodeId: state.perspective === "observer" ? 0 : src,
         selectedEdge: null,
         selectedEventIdx: null,
         simTime: 0,
@@ -300,6 +390,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => ({
           : mode,
     })),
 
+  setJourneyFocus: (journeyFocus) => set({ journeyFocus }),
+
   toggleLayer: (layer) =>
     set((state) => ({
       layers: { ...state.layers, [layer]: !state.layers[layer] },
@@ -334,8 +426,12 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => ({
       selectedEdge: null,
     })),
 
-  setPlaying: (playing) => set({ playing }),
-  setSimTime: (simTime) => set({ simTime }),
+  setPlaying: (playing) =>
+    set((state) => ({
+      playing,
+      selectedEventIdx: playing ? null : state.selectedEventIdx,
+    })),
+  setSimTime: (simTime) => set({ simTime, selectedEventIdx: null }),
   advanceSimTime: (dt, maxTime) =>
     set((state) => {
       if (!state.playing) return state;
@@ -451,6 +547,75 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => ({
     })),
   setTimingSubView: (timingSubView) => set({ timingSubView }),
   setTimingSweepConfig: (timingSweepConfig) => set({ timingSweepConfig }),
+
+  setCustomDraft: (customDraft) => set({ customDraft }),
+  setCustomTool: (customTool) =>
+    set({
+      customTool,
+      customPendingConnectFrom: null,
+    }),
+  setCustomEditorSelectedNodeId: (customEditorSelectedNodeId) =>
+    set({
+      customEditorSelectedNodeId,
+      customEditorSelectedEdge: null,
+    }),
+  setCustomEditorSelectedEdge: (customEditorSelectedEdge) =>
+    set({
+      customEditorSelectedEdge: customEditorSelectedEdge
+        ? [
+            Math.min(customEditorSelectedEdge[0], customEditorSelectedEdge[1]),
+            Math.max(customEditorSelectedEdge[0], customEditorSelectedEdge[1]),
+          ]
+        : null,
+      customEditorSelectedNodeId: null,
+    }),
+  setCustomPendingConnectFrom: (customPendingConnectFrom) => set({ customPendingConnectFrom }),
+  setCustomViewMode: (customViewMode) => set({ customViewMode }),
+  updateCustomSimConfig: (patch) =>
+    set((state) => {
+      const next = { ...state.customSimConfig, ...patch };
+      if (next.timing_jitter > next.transmission_delay) {
+        next.timing_jitter = next.transmission_delay;
+      }
+      return { customSimConfig: next };
+    }),
+  setCustomSimRunId: (customSimRunId) =>
+    set((state) => ({
+      customSimRunId,
+      selectedCustomAnalysisRunId: customSimRunId ?? state.selectedCustomAnalysisRunId,
+      selectedNodeId: null,
+      selectedEdge: null,
+      selectedEventIdx: null,
+      simTime: 0,
+      playing: true,
+      eventTtlFilter: "all",
+    })),
+  setAnalysisSourceMode: (analysisSourceMode) =>
+    set({
+      analysisSourceMode,
+      graphSelectedNodeKey: null,
+      graphSelectedEdge: null,
+    }),
+  setSelectedCustomAnalysisRunId: (selectedCustomAnalysisRunId) =>
+    set({
+      selectedCustomAnalysisRunId,
+      graphSelectedNodeKey: null,
+      graphSelectedEdge: null,
+    }),
+  openCustomRunInWorkspace: (workspace, runId, opts) =>
+    set((state) => ({
+      workspace,
+      analysisSourceMode: "custom",
+      selectedCustomAnalysisRunId: runId,
+      expSubView: opts?.expSubView ?? (workspace === "experiments" ? "matrix" : state.expSubView),
+      graphAttackMode:
+        opts?.graphAttackMode ?? (workspace === "graph" ? "announcement_only" : state.graphAttackMode),
+      timingSubView: opts?.timingSubView ?? (workspace === "timing" ? "telemetry" : state.timingSubView),
+      graphSelectedNodeKey: null,
+      graphSelectedEdge: null,
+      identitySelectedVisibleId: null,
+      playing: false,
+    })),
 }));
 
 export const SCENARIO_CODES: ScenarioCode[] = ["B0", "B1", "B2", "B3"];
